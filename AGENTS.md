@@ -12,19 +12,24 @@ Eclipse Kura 是一个面向 **IoT/边缘网关** 的 Java/OSGi 框架，版本 
 
 ```
 git/
-├── kura/                  ← 本仓库：核心 + API + 基础服务 + kura-core.deb + docker 镜像
+├── kura/                  ← 本仓库：核心 + API + 基础服务 + kura-core.deb（Docker 镜像在 kura-docker）
 ├── kura-artemis/          ← Artemis MQTT broker bundles
 ├── kura-camel/            ← Apache Camel 集成 + Wires Camel 组件
 ├── kura-cloud/            ← 云连接器：Sparkplug、Kapua、Raw MQTT、EclipseIoT、cloudcat
 ├── kura-container/        ← Container 编排（docker-java 3.2.12 + Jackson 2）
 ├── kura-deployment/       ← 部署代理 + hook + REST packages
+├── kura-docker/           ← Alpine Docker 镜像（dpkg -x 解包 kura-core.deb + sibling .deb）
 ├── kura-management-ui/    ← GWT Web2 管理控制台
+├── kura-management-agent/ ← 独立 Rust 网关 agent（不在 Kura JVM 内）
+├── kura-management-console/ ← 多网关管理中心（Rust/Axum/Tonic + React/TS）
 ├── kura-networking/       ← linux.net + nm + 防火墙 + 威胁管理 + REST
 ├── kura-opcua/            ← OPC UA 设备驱动
 ├── kura-position/         ← GPS / 定位
 ├── kura-triton/           ← 边缘 AI（Triton Server）
 ├── kura-wires/            ← Wires 数据流编排 + 资产 Cloudlet + Wires REST
-└── kura-yofc-runtime/     ← yofc-iot 运行时支持库（fastjson2 + javacan + yofc-only vertx 包）
+├── kura-yofc-runtime/     ← yofc-iot 运行时支持库（fastjson2 + javacan + yofc-only vertx 包）
+├── plc4x-yofc/            ← Apache PLC4X 的 YOFC fork，yofc-iot 的独立前置构建
+└── yofc-iot/              ← 跑在 Kura 上的 YOFC 下游 OSGi 应用（非 sibling）
 ```
 
 Sibling 的 bundles 通过 Import-Package 从 monorepo 的 `org.eclipse.kura.api` 拉接口，**编译期只依赖本仓库构建出的 m2 artifact**，sibling 之间无相互依赖。
@@ -83,8 +88,10 @@ Maven 3.10/JDK 21 和 PLC4X 缓存；不假设 Eclipse 的工具名/凭据存在
 - **Docker** — 仅构建镜像时需要；默认脚本构建 ARM64 和 AMD64。
 - IDEA 应用仍运行时禁止 clean/重组装同一个 `target/runtime`。
   `~/.kura-dev/<profile>` 中个人快照、密钥和配置不重置、不入 Git。
-- 2026-10-10 用户要求不再追加 Linux 验证；继续使用 macOS 验收。
-  未实际执行的硬件/系统 D-Bus 验证不能据此记为通过。
+- 验收边界：2026-10-11 的上游测试恢复任务不追加 Linux/Triton 验收（任务已结束）；
+  其后的管理体系改造另获授权，按单元/契约 → IDEA → OrbStack/Parallels 验证
+  （2026-11-27 四网关 E2E，见工作空间根 `AGENTS.md`）。未实际执行的硬件/系统 D-Bus/NM
+  验证不能据任何记录推定为通过。
 
 ## Monorepo 模块（本仓库 kura/）
 
@@ -93,29 +100,37 @@ build-support/     → 普通 Maven parent/BOM、第三方封装、OSGi 测试�
 kura-dev-runtime/  → 独立 Equinox 运行集
 kura-osgi-tests/   → 真实容器测试
 kura-endpoint-tests/ → HTTP/MQTT 端点测试
+kura-unit-tests/   → 跨模块普通 JUnit 5 单元测试
+kura/              → 聚合器 kura/pom.xml；默认模块如下
 target-platform/   → 保留的 P2/PDE 兼容输出（不在默认构建）
-kura/
-  ├── org.eclipse.kura.api                    → 公共 API（含 container/* 接口供 sibling 引用）
-  ├── org.eclipse.kura.core*                  → 核心服务（configuration/identity/keystore/inventory/system/status/...）
-  ├── org.eclipse.kura.asset.provider         → 资产抽象（被 wires sibling 消费）
-  ├── org.eclipse.kura.driver.helper.provider → DriverDescriptorService（被 wires + management-ui 消费）
-  ├── org.eclipse.kura.linux.clock|usb|watchdog|position.spi → Linux 适配
-  ├── org.eclipse.kura.db.{h2db,sqlite}.provider → DB 服务
-  ├── org.eclipse.kura.rest.*                 → 基础 REST（configuration/identity/inventory/keystore/security/system/...）
-  ├── org.eclipse.kura.localization*          → i18n 资源（YOFC 已在 bundle 层级与上游分叉）
-  ├── org.eclipse.kura.{json,xml}.marshaller.unmarshaller.provider
-  ├── org.eclipse.kura.http.server.manager    → HTTP 服务
-  ├── org.eclipse.kura.useradmin.store
-  ├── org.eclipse.kura.script.provider
-  ├── org.eclipse.kura.log.filesystem.provider
-  ├── org.eclipse.kura.event.publisher
-  ├── org.eclipse.kura.configuration.change.manager
-  ├── org.eclipse.kura.util / test-util       → 工具 + 测试支持
-  ├── kura-pde-deps / target-definition       → 保留的旧 PDE 兼容配置
-  ├── emulator/                               → 本地仿真启动配置
-  ├── distrib/                                → kura-core.deb + docker 镜像
-  └── tools/                                  → kura-addon-archetype 等
 ```
+
+聚合器 `kura/pom.xml` 的默认模块（以该文件为准）：
+
+```
+org.eclipse.kura.api                    → 公共 API（含 container/* 接口供 sibling 引用）
+org.eclipse.kura.asset.provider         → 资产抽象（被 wires sibling 消费）
+org.eclipse.kura.driver.helper.provider → DriverDescriptorService（被 wires + management-ui 消费）
+org.eclipse.kura.core                   → 核心服务
+org.eclipse.kura.core.{certificates,comm,configuration,crypto,identity,inventory,keystore,status,system,token.jwt}
+org.eclipse.kura.configuration.change.manager / event.publisher / http.server.manager
+org.eclipse.kura.linux.{clock,usb,usb.aarch64,usb.x86_64,watchdog,position.spi}
+org.eclipse.kura.db.{h2db,sqlite}.provider → DB 服务
+org.eclipse.kura.rest.provider / rest.{configuration,identity,inventory,keystore,security,service.listing,system,tamper.detection}.provider
+org.eclipse.kura.request.handler.jaxrs / useradmin.store / script.provider
+org.eclipse.kura.{json,xml}.marshaller.unmarshaller.provider / jul.to.slf4j.configuration
+org.eclipse.kura.localization{,.resources}     → i18n 资源（YOFC 已在 bundle 层级与上游分叉）
+org.eclipse.kura.log.filesystem.provider / util / docs / stress
+kura-pde-deps / target-definition       → 保留的旧 PDE 兼容配置（不在默认模块列表）
+emulator/                               → 本地仿真启动配置
+tools/                                  → kura-addon-archetype、kura-offline-recovery
+```
+
+`kura/distrib/pom.xml` 不在聚合器的模块列表里，是独立的发行包聚合器：`build-all.sh` 第 5 段单独调用
+`mvn -f kura/distrib/pom.xml clean install`，也可直接 `mvn -f kura/distrib/pom.xml …`。默认构建 `kura-core`
+（产出 kura-core.deb）与 `kura-key-crypto`；
+`kura-sqlite-dp`、`kura-netplan-core`、`kura-softhsm2-file` 分别只在 `sqlcipher-dp`、`netplan-package`、
+`softhsm-file-package` profile 下进入 reactor。Docker 镜像不在此构建，见 `kura-docker`。
 
 ## Sibling 安装路径约定
 
@@ -135,7 +150,7 @@ Sibling 安装顺序通过 `/opt/eclipse/kura/framework/sibling-install-order` �
 - **API 与实现分离**：插件开发依赖 `org.eclipse.kura.api`，不要直接依赖 `core*` 实现
 - **Sibling 通过 Import-Package 拉 monorepo API**，**不要**把 sibling 的实现包反向引入 monorepo
 - **扩展点机制**：通过 `kura/tools/kura-addon-archetype` 模板创建新插件
-- **Web 前端 GWT**（`gwtbootstrap3`），不是现代 npm/React 生态
+- **Kura 自带 Web 控制台是 GWT**（`gwtbootstrap3`，在 `kura-management-ui` sibling），不是 npm/React 生态；独立的多网关管理中心（`kura-management-console`）才是 Rust + React，两者不是同一个前端
 
 ## 开发注意事项
 
@@ -197,6 +212,9 @@ WARN  Error creating configuration with pid: <pid> and factory pid: <factoryPid>
 - 不能用 `git merge -s ours` 来跳过单个 commit——会把 ancestor 也吞掉
 - YOFC 设计偏离 upstream 的 commit 通过 plumbing `commit-tree` 显式构造合并节点（详见 memory）
 - Sibling 拆分 + GPIO/Command/Bluetooth/Driver 等的删除已写进 upstream skip list
+- 2026-11-28 整批合并的实际做法、延后 cherry-pick 清单见工作空间根 `AGENTS.md` § 上游同步策略。
+  **移植上游 bundle 代码后先查 `META-INF/MANIFEST.MF` 的 `Import-Package` 与 `OSGI-INF/*.xml`**：
+  本仓库的 DS 元数据是手写 XML，上游的 `@Reference` 注解不生效，漏声明只会在真实 Equinox 测试里暴露。
 
 ## 常用开发模式
 
@@ -217,7 +235,7 @@ REST 模块位于 `kura/org.eclipse.kura.rest.*`（基础）或各 sibling 的 `
 ## 其他
 
 - 本文件即 `AGENTS.md`（Claude Code ≥2.1.28 与 Codex / Cursor / Aider 等其他 agent 均原生读取，已不再需要 CLAUDE.md + symlink 方案）
-- `PROJECT_ANALYSIS_REPORT.md` 是历史快照，不是权威来源；以 pom / 实际代码为准
+- 以 pom / 实际代码为准；`docs/testing/` 是 2026-10 上游测试恢复的已结束证据集，见该目录 `README.md`
 
 # Codebase Memory MCP — Code Intelligence
 

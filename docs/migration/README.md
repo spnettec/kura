@@ -1,6 +1,8 @@
 # Maven Bundle Plugin / IDEA 迁移实施记录
 
-本分支按 P0–P7 分阶段迁移。**默认构建和开发启动已切换普通 Maven；macOS IDEA、Linux CLI、冷构建、双架构 Docker 和 deb 安装回归已通过。Linux GUI 应用及 JUnit Run/Debug 已通过；P7 清理尚未完成。** 不将构建支持安装成功当作完整迁移完成。
+> **历史记录（2026-10-09～10-12），任务已结束。** 本文件是迁移当时的分阶段实施记录（知识库 `tasks/Kura-Maven-IDEA上游测试恢复-2026-10-11续接`：2026-10-11 concluded，2026-10-25 复核确认）。现行约束以各 POM、`build-all.sh` 和 `AGENTS.md` 为准；下文的“尚未/正在/仍使用”只描述当时状态，不是当前待办。
+
+迁移结果：默认构建和开发启动已切换到普通 Maven；macOS IDEA、Linux CLI/GUI、冷构建、双架构 Docker、deb 安装回归与 JUnit Run/Debug 均已通过；P7 的插件模板与 CI 定义切换、无消费者旧配置清除已执行（见阶段表），PDE/P2 兼容输出按审计保留。迁移期的独立缓存与回退目录已随收尾删除，现统一使用默认 `~/.m2/repository`。
 
 ## 已冻结的约束
 

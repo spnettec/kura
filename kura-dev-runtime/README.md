@@ -24,6 +24,8 @@ IDEA 从仓库根 POM 导入，在 Maven 面板启用 `workspace` profile，配�
 
 ## 独立 agent 的 Netplan 网络配置
 
+> 2026-11-05 起 Netplan 不再是默认方向（保留 NetworkManager 为系统网络后端，见工作空间根 `AGENTS.md`）；本变体作为显式开发运行集保留，代码未删除。
+
 默认 `none` 继续使用现有仿真运行集。显式选择 `netplan` 时，在相同核心、sibling 和 YOFC
 清单上加入 `org.eclipse.kura.management.bridge` 与 `org.eclipse.kura.netplan`，启动前固定
 `kura.networking.provider=netplan` 和原网络配置 PID 的外部归属。旧 NM、linux.net、防火墙、
