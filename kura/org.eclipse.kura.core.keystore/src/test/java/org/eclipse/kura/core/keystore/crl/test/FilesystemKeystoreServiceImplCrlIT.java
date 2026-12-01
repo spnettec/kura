@@ -15,6 +15,7 @@ package org.eclipse.kura.core.keystore.crl.test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayOutputStream;
@@ -28,6 +29,7 @@ import java.security.KeyStore;
 import java.security.KeyStore.TrustedCertificateEntry;
 import java.security.KeyStoreException;
 import java.security.NoSuchAlgorithmException;
+import java.security.cert.CertStore;
 import java.security.cert.CertificateException;
 import java.security.cert.X509CRL;
 import java.time.Instant;
@@ -49,6 +51,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import org.bouncycastle.asn1.x500.X500Name;
+import org.eclipse.kura.KuraException;
 import org.eclipse.kura.configuration.ConfigurationService;
 import org.eclipse.kura.core.keystore.FilesystemKeystoreServiceImpl;
 import org.eclipse.kura.core.testutil.TestUtil;
@@ -79,6 +82,33 @@ public class FilesystemKeystoreServiceImplCrlIT {
     private static final String DEFAULT_KEYSTORE_PASSWORD = "foo";
     private static final String DEFAULT_KEYSTORE_PID = "foo";
     private static final long DEFAULT_MIN_RESCHEDULE_DELAY_S = 30;
+
+    @Test
+    void shouldFlushOnReloadAndApplyExpiryPolicyToAnExistingCertStore() throws Exception {
+        final TestCA ca = new TestCA(CertificateCreationOptions.builder(new X500Name("CN=Test CA")).build());
+        final Instant now = Instant.now();
+        final X509CRL expired = ca.generateCRL(CRLCreationOptions.builder()
+                .withStartDate(Date.from(now.minusSeconds(7200)))
+                .withEndDate(Date.from(now.minusSeconds(3600))).build());
+
+        try (final Fixture fixture = new Fixture()) {
+            fixture.setOptions(fixture.getOptions().setCrlManagerEnabled(true));
+            fixture.activate();
+            final CertStore certStore = fixture.keystoreService.getCRLStore();
+            fixture.keystoreService.addCRL(expired);
+            assertEquals(Set.of(expired), Set.copyOf(certStore.getCRLs(null)));
+
+            fixture.update(fixture.getOptions().setRejectExpiredCrls(true));
+            assertTrue(new File(fixture.getKeystoreFile().getAbsolutePath() + ".crl").isFile());
+            assertTrue(certStore.getCRLs(null).isEmpty());
+            assertThrows(KuraException.class, () -> fixture.keystoreService.addCRL(expired));
+
+            fixture.update(fixture.getOptions().setRejectExpiredCrls(false));
+            assertEquals(Set.of(expired), Set.copyOf(certStore.getCRLs(null)));
+            fixture.update(fixture.getOptions().setCrlManagerEnabled(false));
+            assertTrue(certStore.getCRLs(null).isEmpty());
+        }
+    }
 
     @Test
     public void shouldDownloadCRLFromConfig() throws Exception {
@@ -683,10 +713,8 @@ public class FilesystemKeystoreServiceImplCrlIT {
                 this.keystoreService.deactivate();
             } finally {
                 this.server.close();
-                // Include the independent store executor and managers replaced by updated().
-                // Drain pending persistence before JUnit deletes the temporary directory.
                 for (final ExecutorService executor : this.backgroundExecutors) {
-                    executor.shutdown();
+                    assertTrue(executor.isShutdown(), "CRL executor was not shut down by the service");
                     assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS), "CRL executor did not stop");
                 }
             }
@@ -715,6 +743,7 @@ public class FilesystemKeystoreServiceImplCrlIT {
         private Optional<File> crlStoreFile = Optional.empty();
         private List<String> crlUrls = Collections.emptyList();
         private boolean crlVerificationEnabled = true;
+        private boolean rejectExpiredCrls;
         private String ownPid = "foo";
 
         Options(final File keystorePath) {
@@ -766,6 +795,11 @@ public class FilesystemKeystoreServiceImplCrlIT {
             return this;
         }
 
+        Options setRejectExpiredCrls(boolean rejectExpiredCrls) {
+            this.rejectExpiredCrls = rejectExpiredCrls;
+            return this;
+        }
+
         Options setOwnPid(final String ownPid) {
             this.ownPid = ownPid;
             return this;
@@ -784,6 +818,7 @@ public class FilesystemKeystoreServiceImplCrlIT {
             result.put("crl.urls", this.crlUrls.toArray(new String[this.crlUrls.size()]));
             this.crlStoreFile.ifPresent(p -> result.put("crl.store.path", p.getAbsolutePath()));
             result.put("verify.crl", this.crlVerificationEnabled);
+            result.put("crl.reject.expired", this.rejectExpiredCrls);
             result.put(ConfigurationService.KURA_SERVICE_PID, this.ownPid);
 
             return result;

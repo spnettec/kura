@@ -112,11 +112,13 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
         logger.info("Bundle {} is updating!", properties.get(KURA_SERVICE_PID));
         FilesystemKeystoreServiceOptions newOptions = new FilesystemKeystoreServiceOptions(properties,
                 this.cryptoService);
+        final boolean keystorePathChanged = !this.keystoreServiceOptions.getKeystorePath()
+                .equals(newOptions.getKeystorePath());
 
         if (!this.keystoreServiceOptions.equals(newOptions)) {
             logger.info("Perform update...");
 
-            if (!this.keystoreServiceOptions.getKeystorePath().equals(newOptions.getKeystorePath())) {
+            if (keystorePathChanged) {
                 updateKeystorePath(newOptions);
             } else {
                 checkAndUpdateKeystorePassword(newOptions);
@@ -126,7 +128,7 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
 
         }
 
-        super.updated(properties);
+        super.updated(properties, keystorePathChanged);
 
         logger.info("Bundle {} has updated!", properties.get(KURA_SERVICE_PID));
     }
