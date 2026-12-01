@@ -392,6 +392,34 @@ class GenerationPackageTest(unittest.TestCase):
                         self.builder.bind_published_predecessors(candidate, (path,))
                 self.assertEqual(original, path.read_bytes())
 
+    def test_configuration_owner_transition_requires_both_exact_reader_copies(self):
+        live = 'plugins/4s/org.eclipse.kura.core.configuration-3.0.0-SNAPSHOT.jar'
+        offline = 'libexec/key-recovery/lib/org.eclipse.kura.core.configuration-3.0.0-SNAPSHOT.jar'
+        old = '3f690207a9fcd53d16236896507c95b56893e7c385425a3bef60081246ec0484'
+        new = 'c30da562faa42901b81053848e092d70cfdea590f39abbecfb6ce93154f76e23'
+        for before, after, allowed in (
+                ((old, old), (new, new), True), ((new, new), (old, old), False),
+                ((old, new), (new, new), False), ((new, old), (new, new), False),
+                ((old, old), (new, old), False), ((old, old), ('f' * 64, new), False)):
+            with self.subTest(before=before, after=after):
+                candidate = json.loads(json.dumps(self.manifest))
+                candidate['generation']['readers']['configuration'] = live
+                prior = json.loads(json.dumps(candidate))
+                for manifest, pair in ((candidate, after), (prior, before)):
+                    manifest['generation']['files'].update(zip((live, offline), pair))
+                path = self.root / 'published-configuration-reader.json'
+                raw = service.encode(prior)
+                path.write_bytes(raw)
+                if allowed:
+                    self.builder.bind_published_predecessors(candidate, (path,))
+                    self.assertEqual([hashlib.sha256(raw).hexdigest()],
+                                     candidate['generation']['publishedPredecessorManifestSha256s'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.builder.bind_published_predecessors(candidate, (path,))
+                    self.assertNotIn('publishedPredecessorManifestSha256s', candidate['generation'])
+                self.assertEqual(raw, path.read_bytes())
+
     def test_credential_selector_transition_is_forward_and_byte_bound(self):
         selector = 'bin/kura_credential_env.sh'
         old = '6120594db40f263e01471d91813806dcefec04de539fa7ea14c901da95fce655'

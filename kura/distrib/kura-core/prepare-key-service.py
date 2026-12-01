@@ -142,8 +142,20 @@ def bind_published_predecessors(manifest, paths):
         if (main_unit == 'c800ae9e66c20a40ffe2b3b32df9fcc369ca0263660632ce1d8eba87ddf3daa2'
                 and incoming_main_unit == '0034efbe8d8117872e7ae6272dbbb18d1f8d303cd115ed799089f164b6ad8ac1'):
             main_unit = incoming_main_unit
+        files = stable_assets(generation['files'])
+        # The R66 ownership check changes only ConfigurationServiceImpl. Both
+        # reader copies must make the same reviewed forward transition.
+        live = 'plugins/4s/org.eclipse.kura.core.configuration-3.0.0-SNAPSHOT.jar'
+        offline = 'libexec/key-recovery/lib/org.eclipse.kura.core.configuration-3.0.0-SNAPSHOT.jar'
+        previous = '3f690207a9fcd53d16236896507c95b56893e7c385425a3bef60081246ec0484'
+        incoming = 'c30da562faa42901b81053848e092d70cfdea590f39abbecfb6ce93154f76e23'
+        candidate = manifest['generation']['files']
+        if (generation['readers'].get('configuration') == live
+                and files.get(live) == files.get(offline) == previous
+                and candidate.get(live) == candidate.get(offline) == incoming):
+            files[live] = files[offline] = incoming
         return (value['units'], stable_assets(value['files']), generation['writerProtocol'],
-                main_unit, generation['readers'], stable_assets(generation['files']))
+                main_unit, generation['readers'], files)
 
     contract = boot_contract(manifest)
     hashes = set()
