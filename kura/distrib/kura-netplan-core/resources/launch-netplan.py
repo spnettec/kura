@@ -68,7 +68,7 @@ def main():
             '-Dkura.custom.configuration=file:' + str(STATE / 'user/kura_custom.properties'),
             '-Ddpa.configuration=' + str(STATE / 'packages/dpa.properties'),
             '-Dlog4j.configurationFile=file:' + str(HOME / 'log4j/log4j.xml'),
-            '-Dlog4j2.disable.jmx=true', '-Djdk.tls.trustNameService=true', '-Declipse.ignoreApp=true',
+            '-Dlog4j2.disable.jmx=true', '-Djdk.tls.trustNameService=false', '-Declipse.ignoreApp=true',
             '-jar', str(HOME / 'plugins/org.eclipse.equinox.launcher-1.7.100.jar'),
             '-configuration', str(config), '-consoleLog']
     # CryptoServiceImpl accepts the environment; keep the key out of argv and logs.

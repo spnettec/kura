@@ -276,12 +276,14 @@ class WriterLeaseTest(unittest.TestCase):
     def test_actual_isolated_python_exec_and_jdk21_hold_lease_until_jvm_exit(self):
         probe = self.root / 'LeaseProbe.java'
         probe.write_text('import java.nio.file.*; class LeaseProbe { public static void main(String[] a) throws Exception {'
-                         'Files.writeString(Path.of(a[0]), Long.toString(ProcessHandle.current().pid())); System.in.read(); }}')
+                         'Files.writeString(Path.of(a[0]), Long.toString(ProcessHandle.current().pid()) + ":"'
+                         ' + System.getProperty("jdk.tls.trustNameService")); System.in.read(); }}')
         marker = self.root / 'jvm-started'
         env = dict(os.environ, CREDENTIALS_DIRECTORY=str(self.directory), PATH=str(JAVA.parent) + ':/usr/bin:/bin')
         thread = self.broker()
         process = subprocess.Popen([sys.executable, '-I', '-B', str(self.home / 'bin/kura_key_store.py'),
-                                    'exec-java', '-Xms16m', '-Xmx96m', str(probe), str(marker)],
+                                    'exec-java', '-Xms16m', '-Xmx96m', '-Djdk.tls.trustNameService=true',
+                                    str(probe), str(marker)],
                                    env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             deadline = time.monotonic() + 15
@@ -291,7 +293,9 @@ class WriterLeaseTest(unittest.TestCase):
                 _, errors = process.communicate(timeout=5)
                 self.fail('Managed JVM failed before main: ' + errors.decode())
             self.assertTrue(marker.exists(), 'Managed JVM did not reach main')
-            self.assertEqual(process.pid, int(marker.read_text()), 'exec must preserve the systemd/PIDFile PID')
+            pid, trust_name_service = marker.read_text().split(':')
+            self.assertEqual(process.pid, int(pid), 'exec must preserve the systemd/PIDFile PID')
+            self.assertEqual('false', trust_name_service)
             thread.join(2)
             self.assertFalse(thread.is_alive(), 'Root must release its descriptor after SCM_RIGHTS transfer')
             self.refused('WRITERS_ACTIVE', self.exclusive)

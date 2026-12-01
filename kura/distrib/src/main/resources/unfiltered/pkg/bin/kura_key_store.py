@@ -996,6 +996,13 @@ def require_no_new_privileges():
 
 def exec_java(arguments):
     require(bool(arguments), 'Missing managed Java arguments')
+    # Published launchers can restore the legacy option verbatim. Keep Java
+    # endpoint identification tied to the configured DNS name or literal IP.
+    for index, argument in enumerate(arguments):
+        if argument == '-jar':
+            break
+        if argument == '-Djdk.tls.trustNameService=true':
+            arguments[index] = '-Djdk.tls.trustNameService=false'
     # All packaged Main launchers converge here, including guarded recovery.
     # Preserve the same process across admission and exec.
     require_no_new_privileges()
