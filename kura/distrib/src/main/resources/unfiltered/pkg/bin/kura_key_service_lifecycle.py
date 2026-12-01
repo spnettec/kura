@@ -44,7 +44,7 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 '''
 KEY_WORKER_CONTAINER_DROPIN = '/etc/systemd/system/kura-key-service.service.d/zzzz-kura-container.conf'
-KEY_WORKER_CONTAINER_SETTINGS = b'''[Service]
+KEY_WORKER_CONTAINER_SETTINGS_BEFORE_PROJECTION = b'''[Service]
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadOnlyPaths=/opt/eclipse
@@ -57,6 +57,10 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 '''
+# The preinst is self-contained. The lifecycle tests pair this with the store path.
+CONTAINER_CREDENTIAL_PROJECTION = '/var/lib/kura-generation-credentials'
+KEY_WORKER_CONTAINER_SETTINGS = (KEY_WORKER_CONTAINER_SETTINGS_BEFORE_PROJECTION
+                                 + f'ReadWritePaths={CONTAINER_CREDENTIAL_PROJECTION}\n'.encode('ascii'))
 CONTAINER_UNIT_SETTINGS = {
     RECOVERY_CONTAINER_DROPIN: ('kura-key-recovery.service', RECOVERY_CONTAINER_SETTINGS),
     KEY_WORKER_CONTAINER_DROPIN: ('kura-key-service.service', KEY_WORKER_CONTAINER_SETTINGS),
@@ -2018,8 +2022,12 @@ class Lifecycle:
                 'Container systemd adapter requires its LXC runtime')
 
     def check_container_settings(self, path, expected):
-        require(self.read(path, limit=4096, private=False) == expected,
+        raw = self.read(path, limit=4096, private=False)
+        require(raw == expected or (
+                    path == self.path(KEY_WORKER_CONTAINER_DROPIN)
+                    and raw == KEY_WORKER_CONTAINER_SETTINGS_BEFORE_PROJECTION),
                 'Unexpected Kura container unit settings; preserve installation')
+        return raw
 
     def install_container_settings(self, manifest):
         if not os.path.lexists(self.path(CONTAINER_ADAPTER_DROPIN)):
@@ -2027,12 +2035,30 @@ class Lifecycle:
         self.check_container_adapter()
         for name, (unit, expected) in CONTAINER_UNIT_SETTINGS.items():
             if unit in manifest['units']:
+                if name == KEY_WORKER_CONTAINER_DROPIN:
+                    self.prepare_container_credential_projection()
                 self.publish_container_settings(self.path(name), expected)
 
+    def prepare_container_credential_projection(self):
+        directory = self.path(CONTAINER_CREDENTIAL_PROJECTION)
+        self.directory(directory.parent, create=True)
+        try:
+            directory.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+        self.directory(directory)
+        info = directory.lstat()
+        require(info.st_gid == self.root.lstat().st_gid
+                and stat.S_IMODE(info.st_mode) in (0o700, 0o710),
+                'Unexpected Kura container credential projection; preserve installation')
+        self.sync(directory.parent)
+
     def publish_container_settings(self, target, expected):
+        previous = None
         if os.path.lexists(target):
-            self.check_container_settings(target, expected)
-            return
+            previous = self.check_container_settings(target, expected)
+            if previous == expected:
+                return
         from kura_key_service import rename_no_replace
         self.directory(target.parent, create=True)
         self.sync(target.parent.parent)
@@ -2042,7 +2068,12 @@ class Lifecycle:
                 stream.write(expected)
                 stream.flush()
                 os.fsync(stream.fileno())
-            rename_no_replace(temporary, target)
+            if previous is None:
+                rename_no_replace(temporary, target)
+            else:
+                require(self.check_container_settings(target, expected) == previous,
+                        'Kura container unit settings changed during publication')
+                os.replace(temporary, target)
             self.sync(target.parent)
         finally:
             Path(temporary).unlink(missing_ok=True)

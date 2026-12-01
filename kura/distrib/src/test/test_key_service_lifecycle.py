@@ -438,30 +438,62 @@ class LifecycleTest(unittest.TestCase):
     def test_container_profiles_preserve_the_exact_overridden_vendor_directives(self):
         package_install = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
         adapter_fields = {line.split(b'=', 1)[0] for line in self.container_adapter.splitlines() if b'=' in line}
-        for unit, profile in lifecycle.CONTAINER_UNIT_SETTINGS.values():
+        for name, (unit, profile) in lifecycle.CONTAINER_UNIT_SETTINGS.items():
             original = (package_install / unit).read_bytes().splitlines()
             expected = [b'[Service]'] + [line for line in original if line.split(b'=', 1)[0] in adapter_fields]
+            if name == lifecycle.KEY_WORKER_CONTAINER_DROPIN:
+                self.assertEqual(key_store.GENERATION_CREDENTIALS_DIRECTORY, lifecycle.CONTAINER_CREDENTIAL_PROJECTION)
+                expected.append(f'ReadWritePaths={key_store.GENERATION_CREDENTIALS_DIRECTORY}'.encode())
             self.assertEqual(expected, profile.splitlines())
 
     def test_container_profiles_publish_once_on_the_reviewed_platform(self):
         targets = {self.root / name.lstrip('/'): settings
                    for name, (_, settings) in lifecycle.CONTAINER_UNIT_SETTINGS.items()}
         manifest = self.policy.assets()
+        projection = self.policy.path(lifecycle.CONTAINER_CREDENTIAL_PROJECTION)
         self.policy.install_container_settings(manifest)
         self.assertFalse(any(target.exists() for target in targets))
+        self.assertFalse(projection.exists())
         adapter = self.root / lifecycle.CONTAINER_ADAPTER_DROPIN.lstrip('/')
         self.write(adapter, b'fixture adapter')
         with patch.object(self.policy, 'check_container_adapter'), patch.object(
                 service, 'rename_no_replace', side_effect=lambda source, target: Path(source).rename(target)) as rename:
             self.policy.install_container_settings(manifest)
             original = {target: target.stat().st_ino for target in targets}
+            self.assertEqual(stat.S_IMODE(projection.stat().st_mode), 0o700)
+            projection_inode = projection.stat().st_ino
+            projection.chmod(0o710)
             self.policy.install_container_settings(manifest)
             self.assertEqual(len(targets), rename.call_count)
+        self.assertEqual(projection_inode, projection.stat().st_ino)
+        self.assertEqual(stat.S_IMODE(projection.stat().st_mode), 0o710)
         for target, expected in targets.items():
             self.assertEqual(expected, target.read_bytes())
             self.assertEqual(original[target], target.stat().st_ino)
 
         self.assertFalse(self.policy.state.exists())
+
+    def test_container_worker_profile_upgrades_only_the_exact_predecessor(self):
+        worker = self.policy.path(lifecycle.KEY_WORKER_CONTAINER_DROPIN)
+        self.write(worker, lifecycle.KEY_WORKER_CONTAINER_SETTINGS_BEFORE_PROJECTION)
+        self.write(self.policy.path(lifecycle.CONTAINER_ADAPTER_DROPIN), self.container_adapter, 0o644)
+        with patch.object(self.policy, 'check_container_adapter'), patch.object(
+                service, 'rename_no_replace', side_effect=lambda source, target: Path(source).rename(target)):
+            self.policy.no_overrides()
+            self.policy.install_container_settings(self.policy.assets())
+        self.assertEqual(worker.read_bytes(), lifecycle.KEY_WORKER_CONTAINER_SETTINGS)
+        projection = self.policy.path(lifecycle.CONTAINER_CREDENTIAL_PROJECTION)
+        self.assertEqual(stat.S_IMODE(projection.stat().st_mode), 0o700)
+
+    def test_container_projection_refuses_an_unsafe_existing_path(self):
+        projection = self.policy.path(lifecycle.CONTAINER_CREDENTIAL_PROJECTION)
+        projection.parent.mkdir(parents=True, exist_ok=True)
+        other = self.root / 'other-directory'
+        other.mkdir(mode=0o700)
+        projection.symlink_to(other, target_is_directory=True)
+        with self.assertRaisesRegex(lifecycle.Refused, 'Unsafe key-service directory'):
+            self.policy.prepare_container_credential_projection()
+        self.assertEqual(projection.readlink(), other)
 
     def test_writable_empty_dropin_directory_is_not_trusted(self):
         directory=self.root / "etc/systemd/system/kura-key-service.service.d"
