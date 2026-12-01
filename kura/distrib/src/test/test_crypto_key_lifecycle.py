@@ -347,6 +347,39 @@ class EncryptionKeyLifecycleTests(unittest.TestCase):
         key.chmod(0o644)
         self.assertNotEqual(run().returncode,0)
 
+    def test_projection_reservation_does_not_shadow_the_legacy_credential(self):
+        projection = self.root / "projection"
+        fallback = self.root / "fallback"
+        fallback.mkdir()
+        (fallback / policy.CREDENTIAL).write_bytes(bytes(range(32)))
+        with patch.object(policy, "GENERATION_CREDENTIALS_DIRECTORY", str(projection)), \
+                patch.object(policy, "FALLBACK_CREDENTIALS_DIRECTORY", str(fallback)), \
+                patch.object(policy, "fallback_active", return_value=True), patch.dict(os.environ, CREDENTIALS_DIRECTORY=""):
+            self.assertEqual(fallback, policy.loaded_credential_directory())
+            with patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o40700)):
+                self.assertEqual(fallback, policy.loaded_credential_directory())
+                self.assertEqual(fallback, policy.loaded_credential_directory(allow_canonical=True))
+            with patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o40710)):
+                self.assertEqual(projection, policy.loaded_credential_directory())
+            with patch.object(Path, "lstat", return_value=SimpleNamespace(st_uid=0, st_gid=0, st_mode=0o120700)):
+                with self.assertRaisesRegex(policy.Refused, "Unsafe generation credential directory"):
+                    policy.loaded_credential_directory(allow_canonical=True)
+
+    def test_installer_fallback_refuses_an_unfinished_projection_with_generation_state(self):
+        self.store.prepare("install")
+        projection = self.root / "projection"
+        projection.mkdir(mode=0o700)
+        with patch.object(policy, "GENERATION_CREDENTIALS_DIRECTORY", str(projection)), \
+                patch.object(policy, "Store", return_value=self.store), patch.object(policy.os, "geteuid", return_value=0), \
+                patch.object(policy, "fallback_runtime_identity", return_value=(61721, 61721)), \
+                patch.object(policy, "generation_projection_published", return_value=False), \
+                patch.object(policy, "credential_probe", return_value="absent"), patch.object(policy, "publish_fallback_copy") as publish:
+            self.assertEqual({"fallback": True}, policy.credential_fallback_setup())
+            self.put(policy.GENERATION_RECEIPT_PATH, b"retained receipt")
+            with self.assertRaisesRegex(policy.Refused, "projection has not completed"):
+                policy.credential_fallback_setup()
+            publish.assert_called_once()
+
 class LoadedCredentialAclTests(unittest.TestCase):
     UID = 61721
 

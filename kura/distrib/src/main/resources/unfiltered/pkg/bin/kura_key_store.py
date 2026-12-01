@@ -152,6 +152,19 @@ def credential_probe():
     return "present" if last[len("LoadCredential="):].strip() else "absent"
 
 
+def generation_projection_published(directory):
+    try:
+        metadata = directory.lstat()
+    except FileNotFoundError:
+        return False
+    mode = stat.S_IMODE(metadata.st_mode)
+    require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == metadata.st_gid == 0
+            and mode in (0o700, 0o710), "Unsafe generation credential directory")
+    # The worker grants managed-account traversal only after publishing the
+    # projected set. A private reservation must not shadow the legacy key.
+    return mode == 0o710
+
+
 def credential_fallback_setup():
     """Materialize the direct-read key copy after the runtime account exists
     (fresh installs call this from the installer, post user creation)."""
@@ -159,13 +172,11 @@ def credential_fallback_setup():
     account = fallback_runtime_identity()
     require(account is not None, "Credential fallback requires the runtime account")
     projection = Path(GENERATION_CREDENTIALS_DIRECTORY)
-    if os.path.lexists(projection):
-        store = Store()
-        store.private_dir(projection)
-        require(stat.S_IMODE(projection.lstat().st_mode) == 0o710
-                and os.getxattr(projection, 'system.posix_acl_access') == credential_reader_acl(account[0], 7, 1),
-                "Unsafe generation credential directory")
-        with store.locked():
+    store = Store()
+    with store.locked():
+        if generation_projection_published(projection):
+            require(os.getxattr(projection, 'system.posix_acl_access') == credential_reader_acl(account[0], 7, 1),
+                    "Unsafe generation credential directory")
             for path in (KEY_PATH, RING_PATH, GENERATION_RECEIPT_PATH):
                 target = projection / Path(path).name
                 require(stat.S_IMODE(target.lstat().st_mode) == 0o440
@@ -173,12 +184,16 @@ def credential_fallback_setup():
                         == store.read(store.path(path), private=True, limit=2048),
                         "Projected generation credentials differ from the original")
             store.stable()
-        return dict(fallback=True)
-    canonical = Path(CANONICAL_CREDENTIALS_DIRECTORY) / CREDENTIAL
-    require(os.path.lexists(canonical), "Credential fallback requires the provisioned key")
-    if credential_probe() == "absent" or fallback_active():
-        publish_fallback_copy()
-        return dict(fallback=True)
+            return dict(fallback=True)
+        if projection.exists():
+            require(not any(projection.iterdir()) and not any(os.path.lexists(store.path(path))
+                        for path in (RING_PATH, GENERATION_RECEIPT_PATH)),
+                    "Generation credential projection has not completed")
+        canonical = store.path(KEY_PATH)
+        require(os.path.lexists(canonical), "Credential fallback requires the provisioned key")
+        if credential_probe() == "absent" or fallback_active():
+            publish_fallback_copy()
+            return dict(fallback=True)
     return dict(fallback=False)
 
 class Refused(RuntimeError):
@@ -861,13 +876,16 @@ def read_loaded(directory, name, limit, *, with_metadata=False):
     finally:
         os.close(fd)
 
-def loaded_credential_directory():
+def loaded_credential_directory(*, allow_canonical=False):
     directory = Path(os.environ.get("CREDENTIALS_DIRECTORY", ""))
     if directory.is_absolute():
         return directory
     projection = Path(GENERATION_CREDENTIALS_DIRECTORY)
-    if os.path.lexists(projection):
+    if generation_projection_published(projection):
         return projection
+    if allow_canonical:
+        fallback = Path(FALLBACK_CREDENTIALS_DIRECTORY)
+        return fallback if os.access(fallback / CREDENTIAL, os.R_OK) else Path(CANONICAL_CREDENTIALS_DIRECTORY)
     require(fallback_active(), "Kura encryption credential is unavailable")
     return Path(FALLBACK_CREDENTIALS_DIRECTORY)
 
@@ -1047,6 +1065,9 @@ def main(argv):
             return 0
         if len(argv)==2 and argv[0]=='loaded-credential-proof':
             loaded_credential_proof(argv[1])
+            return 0
+        if argv == ["select-credential-directory"]:
+            print(loaded_credential_directory(allow_canonical=True))
             return 0
         if argv == ["check-loaded-managed", "--lock-instance"]:
             lock_launcher_instance()

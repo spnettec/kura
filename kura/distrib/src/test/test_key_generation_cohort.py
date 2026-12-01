@@ -368,6 +368,28 @@ class GenerationPackageTest(unittest.TestCase):
                 self.assertNotIn('publishedPredecessorManifestSha256s', candidate['generation'])
                 self.assertEqual(original, path.read_bytes())
 
+    def test_credential_selector_transition_is_forward_and_byte_bound(self):
+        selector = 'bin/kura_credential_env.sh'
+        old = '6120594db40f263e01471d91813806dcefec04de539fa7ea14c901da95fce655'
+        new = self.generation['files'][selector]
+        for incoming, previous, allowed in ((new, old, True), (old, new, False), (new, '0' * 64, False)):
+            with self.subTest(incoming=incoming, previous=previous):
+                candidate = json.loads(json.dumps(self.manifest))
+                candidate['generation']['files'][selector] = incoming
+                prior = json.loads(json.dumps(candidate))
+                prior['generation']['files'][selector] = previous
+                path = self.root / 'selector-predecessor.json'
+                original = service.encode(prior)
+                path.write_bytes(original)
+                if allowed:
+                    self.builder.bind_published_predecessors(candidate, (path,))
+                    self.assertEqual([hashlib.sha256(original).hexdigest()],
+                                     candidate['generation']['publishedPredecessorManifestSha256s'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.builder.bind_published_predecessors(candidate, (path,))
+                self.assertEqual(original, path.read_bytes())
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

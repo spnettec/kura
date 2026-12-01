@@ -88,21 +88,26 @@ def bind_published_predecessors(manifest, paths):
         return
     field = 'publishedPredecessorManifestSha256s'
     administrative = {'bin/kura_key_service_lifecycle.py', 'bin/kura_key_store.py', 'bin/kura_key_generation.py'}
-    service = 'bin/kura_key_service.py'
-    incoming_service = manifest['files'].get(service)
-    # a047e63 -> d016e78 changes only exclusive_writers() to initialize its
-    # volatile lock. Keep every other service edit byte-bound, including the
-    # reverse transition. A caller must still supply the exact old manifest.
-    reviewed_services = {
-        '75c499643ffc7d85f6e7658895fe0b0a5e9417b9a5ce0d47d875b13fff984cdd': {
-            '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2',
+    # These directed transitions preserve the writer protocol and loaded
+    # credential identity. The build still requires each exact old manifest.
+    reviewed = {
+        'bin/kura_key_service.py': {
+            '75c499643ffc7d85f6e7658895fe0b0a5e9417b9a5ce0d47d875b13fff984cdd':
+                '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2',
         },
-    }.get(incoming_service, ())
+        'bin/kura_credential_env.sh': {
+            '806e9bd94ee52bf2aa6184e206d03f43dd3e3f13e62ea7c478bc12c9d04f70d5':
+                '6120594db40f263e01471d91813806dcefec04de539fa7ea14c901da95fce655',
+        },
+    }
+    current = manifest['generation']['files'] | manifest['files']
 
     def stable_assets(files):
         result = dict.fromkeys(files) | {k: v for k, v in files.items() if k not in administrative}
-        if result.get(service) in reviewed_services:
-            result[service] = incoming_service
+        for name, transition in reviewed.items():
+            incoming = current.get(name)
+            if name in result and result[name] == transition.get(incoming, ''):
+                result[name] = incoming
         return result
 
     def boot_contract(value):
