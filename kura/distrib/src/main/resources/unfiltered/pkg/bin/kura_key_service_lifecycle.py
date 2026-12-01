@@ -43,6 +43,24 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 '''
+KEY_WORKER_CONTAINER_DROPIN = '/etc/systemd/system/kura-key-service.service.d/zzzz-kura-container.conf'
+KEY_WORKER_CONTAINER_SETTINGS = b'''[Service]
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadOnlyPaths=/opt/eclipse
+ReadWritePaths=/etc/kura/credentials /var/lib/kura-key-service
+ReadWritePaths=-/etc/systemd/system/kura.service.d
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+'''
+CONTAINER_UNIT_SETTINGS = {
+    RECOVERY_CONTAINER_DROPIN: ('kura-key-recovery.service', RECOVERY_CONTAINER_SETTINGS),
+    KEY_WORKER_CONTAINER_DROPIN: ('kura-key-service.service', KEY_WORKER_CONTAINER_SETTINGS),
+}
 SYSTEMD_OVERRIDE_PATHS = (
     '/etc/systemd/system.control', '/run/systemd/system.control', '/run/systemd/transient',
     '/run/systemd/generator.early', '/etc/systemd/system', '/etc/systemd/system.attached',
@@ -1999,26 +2017,29 @@ class Lifecycle:
         require(result.returncode == 0 and result.stdout.strip() == 'lxc',
                 'Container systemd adapter requires its LXC runtime')
 
-    def check_recovery_container_settings(self, path):
-        require(self.read(path, limit=4096, private=False) == RECOVERY_CONTAINER_SETTINGS,
-                'Unexpected Kura recovery container settings; preserve installation')
+    def check_container_settings(self, path, expected):
+        require(self.read(path, limit=4096, private=False) == expected,
+                'Unexpected Kura container unit settings; preserve installation')
 
-    def install_recovery_container_settings(self, manifest):
-        if ('kura-key-recovery.service' not in manifest['units']
-                or not os.path.lexists(self.path(CONTAINER_ADAPTER_DROPIN))):
+    def install_container_settings(self, manifest):
+        if not os.path.lexists(self.path(CONTAINER_ADAPTER_DROPIN)):
             return
         self.check_container_adapter()
-        target = self.path(RECOVERY_CONTAINER_DROPIN)
+        for name, (unit, expected) in CONTAINER_UNIT_SETTINGS.items():
+            if unit in manifest['units']:
+                self.publish_container_settings(self.path(name), expected)
+
+    def publish_container_settings(self, target, expected):
         if os.path.lexists(target):
-            self.check_recovery_container_settings(target)
+            self.check_container_settings(target, expected)
             return
         from kura_key_service import rename_no_replace
         self.directory(target.parent, create=True)
         self.sync(target.parent.parent)
-        fd, temporary = tempfile.mkstemp(prefix='.kura-recovery-settings-', dir=target.parent)
+        fd, temporary = tempfile.mkstemp(prefix='.kura-container-settings-', dir=target.parent)
         try:
             with os.fdopen(fd, 'wb') as stream:
-                stream.write(RECOVERY_CONTAINER_SETTINGS)
+                stream.write(expected)
                 stream.flush()
                 os.fsync(stream.fileno())
             rename_no_replace(temporary, target)
@@ -2057,11 +2078,12 @@ class Lifecycle:
                     continue
                 self.directory(path)
                 for source in path.glob('*.conf'):
-                    require(source in (self.path(CONTAINER_ADAPTER_DROPIN), self.path(RECOVERY_CONTAINER_DROPIN)),
+                    name = '/' + source.relative_to(self.root).as_posix()
+                    require(name == CONTAINER_ADAPTER_DROPIN or name in CONTAINER_UNIT_SETTINGS,
                             'Custom key-service drop-in requires reviewed migration')
                     self.check_container_adapter()
-                    if source == self.path(RECOVERY_CONTAINER_DROPIN):
-                        self.check_recovery_container_settings(source)
+                    if name in CONTAINER_UNIT_SETTINGS:
+                        self.check_container_settings(source, CONTAINER_UNIT_SETTINGS[name][1])
 
     def command(self, arguments):
         result = self.runner(["/usr/bin/systemctl", *arguments], capture_output=True, text=True,
@@ -2265,7 +2287,7 @@ class Lifecycle:
                 else:self.create(target,encoded(value))
                 self.sync(self.state)
             marker = self.state / "maintenance.json"
-            self.install_recovery_container_settings(manifest)
+            self.install_container_settings(manifest)
             if os.path.lexists(marker):
                 marker.unlink()
                 self.sync(self.state)
@@ -2280,9 +2302,10 @@ class Lifecycle:
             self.command(["disable", "kura-key-service.socket"])
             if 'kura-key-recovery.service' in manifest['units']:
                 self.command(['disable','kura-key-recovery.service'])
-                settings = self.path(RECOVERY_CONTAINER_DROPIN)
-                if os.path.lexists(settings):
-                    self.check_recovery_container_settings(settings)
+            for name, (unit, expected) in CONTAINER_UNIT_SETTINGS.items():
+                settings = self.path(name)
+                if unit in manifest['units'] and os.path.lexists(settings):
+                    self.check_container_settings(settings, expected)
                     settings.unlink()
                     self.sync(settings.parent)
             for name in manifest['units']:

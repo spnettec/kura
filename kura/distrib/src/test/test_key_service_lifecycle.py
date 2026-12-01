@@ -22,6 +22,11 @@ import kura_key_store as key_store
 
 
 class LifecycleTest(unittest.TestCase):
+    container_adapter = (b'[Service]\nProcSubset=all\nProtectProc=default\nProtectControlGroups=no\n'
+                         b'ProtectKernelTunables=no\nNoNewPrivileges=no\nLoadCredential=\nPrivateNetwork=no\n'
+                         b'ImportCredential=\nProtectHome=no\nProtectSystem=no\nPrivateDevices=no\nPrivateTmp=no\n'
+                         b'ProtectKernelLogs=no\nProtectKernelModules=no\nReadWritePaths=\nReadOnlyPaths=\n')
+
     def setUp(self):
         previous_umask = os.umask(0o077)
         self.addCleanup(os.umask, previous_umask)
@@ -390,10 +395,7 @@ class LifecycleTest(unittest.TestCase):
 
     def test_known_container_adapter_requires_exact_runtime_path_content_and_lxc(self):
         adapter = self.root / lifecycle.CONTAINER_ADAPTER_DROPIN.lstrip('/')
-        profile = (b'[Service]\nProcSubset=all\nProtectProc=default\nProtectControlGroups=no\n'
-                   b'ProtectKernelTunables=no\nNoNewPrivileges=no\nLoadCredential=\nPrivateNetwork=no\n'
-                   b'ImportCredential=\nProtectHome=no\nProtectSystem=no\nPrivateDevices=no\nPrivateTmp=no\n'
-                   b'ProtectKernelLogs=no\nProtectKernelModules=no\nReadWritePaths=\nReadOnlyPaths=\n')
+        profile = self.container_adapter
         self.write(adapter, profile, 0o644)
 
         def detect(virtualization):
@@ -407,6 +409,8 @@ class LifecycleTest(unittest.TestCase):
         self.policy.no_overrides()
         scoped = self.root / lifecycle.RECOVERY_CONTAINER_DROPIN.lstrip('/')
         self.write(scoped, lifecycle.RECOVERY_CONTAINER_SETTINGS, 0o600)
+        worker = self.root / lifecycle.KEY_WORKER_CONTAINER_DROPIN.lstrip('/')
+        self.write(worker, lifecycle.KEY_WORKER_CONTAINER_SETTINGS, 0o600)
         self.policy.no_overrides()
         store = key_store.Store(self.root)
         with patch.object(key_store, 'paired_lifecycle', return_value=types.SimpleNamespace(Lifecycle=lambda *_: self.policy)):
@@ -416,9 +420,10 @@ class LifecycleTest(unittest.TestCase):
             self.policy.no_overrides()
         self.policy.runner = detect('lxc')
         self.write(scoped, lifecycle.RECOVERY_CONTAINER_SETTINGS + b'NoNewPrivileges=no\n')
-        with self.assertRaisesRegex(lifecycle.Refused, 'Unexpected Kura recovery container settings'):
+        with self.assertRaisesRegex(lifecycle.Refused, 'Unexpected Kura container unit settings'):
             self.policy.no_overrides()
         scoped.unlink()
+        worker.unlink()
         self.write(adapter, profile + b'# Changed\n', 0o644)
         with self.assertRaisesRegex(lifecycle.Refused, 'Unrecognized container systemd adapter'):
             self.policy.no_overrides()
@@ -430,26 +435,31 @@ class LifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(key_store.Refused, 'requires a reviewed migration'):
             store.dropins_safe()
 
-    def test_container_recovery_profile_preserves_the_vendor_directives(self):
+    def test_container_profiles_preserve_the_exact_overridden_vendor_directives(self):
         package_install = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
-        original = (package_install / 'kura-key-recovery.service').read_bytes().splitlines()
-        self.assertTrue(set(lifecycle.RECOVERY_CONTAINER_SETTINGS.splitlines()) <= set(original))
+        adapter_fields = {line.split(b'=', 1)[0] for line in self.container_adapter.splitlines() if b'=' in line}
+        for unit, profile in lifecycle.CONTAINER_UNIT_SETTINGS.values():
+            original = (package_install / unit).read_bytes().splitlines()
+            expected = [b'[Service]'] + [line for line in original if line.split(b'=', 1)[0] in adapter_fields]
+            self.assertEqual(expected, profile.splitlines())
 
-    def test_recovery_container_profile_publishes_once_on_the_reviewed_platform(self):
-        target = self.root / lifecycle.RECOVERY_CONTAINER_DROPIN.lstrip('/')
+    def test_container_profiles_publish_once_on_the_reviewed_platform(self):
+        targets = {self.root / name.lstrip('/'): settings
+                   for name, (_, settings) in lifecycle.CONTAINER_UNIT_SETTINGS.items()}
         manifest = self.policy.assets()
-        self.policy.install_recovery_container_settings(manifest)
-        self.assertFalse(target.exists())
+        self.policy.install_container_settings(manifest)
+        self.assertFalse(any(target.exists() for target in targets))
         adapter = self.root / lifecycle.CONTAINER_ADAPTER_DROPIN.lstrip('/')
         self.write(adapter, b'fixture adapter')
         with patch.object(self.policy, 'check_container_adapter'), patch.object(
                 service, 'rename_no_replace', side_effect=lambda source, target: Path(source).rename(target)) as rename:
-            self.policy.install_recovery_container_settings(manifest)
-            original = target.stat()
-            self.policy.install_recovery_container_settings(manifest)
-            rename.assert_called_once()
-        self.assertEqual(lifecycle.RECOVERY_CONTAINER_SETTINGS, target.read_bytes())
-        self.assertEqual(original.st_ino, target.stat().st_ino)
+            self.policy.install_container_settings(manifest)
+            original = {target: target.stat().st_ino for target in targets}
+            self.policy.install_container_settings(manifest)
+            self.assertEqual(len(targets), rename.call_count)
+        for target, expected in targets.items():
+            self.assertEqual(expected, target.read_bytes())
+            self.assertEqual(original[target], target.stat().st_ino)
 
         self.assertFalse(self.policy.state.exists())
 
