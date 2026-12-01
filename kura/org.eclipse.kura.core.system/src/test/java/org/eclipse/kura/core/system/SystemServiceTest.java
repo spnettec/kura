@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 
 import org.eclipse.kura.KuraProcessExecutionErrorException;
@@ -36,6 +37,22 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 
 class SystemServiceTest extends SystemServiceTestBase {
+
+    @Test
+    void snapshotRetentionHonorsTheMinimumAndTrimsConfiguredValues() {
+        Map<String, Integer> cases = Map.of("-1", 2, "0", 2, " 1 ", 2, "2", 2, " 9 ", 9, "invalid", 10, "", 10);
+        cases.forEach((configured, expected) -> {
+            SystemServiceImpl service = new SystemServiceImpl() {
+
+                @Override
+                protected Optional<String> getProperty(String key) {
+                    assertEquals(SystemService.KEY_KURA_SNAPSHOTS_COUNT, key);
+                    return Optional.of(configured);
+                }
+            };
+            assertEquals(expected.intValue(), service.getKuraSnapshotsCount(), configured);
+        });
+    }
 
     @Test
     @EnabledIfEnvironmentVariable(named = "KURA_SYSTEM_PATH_FIXTURE", matches = "1")

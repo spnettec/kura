@@ -961,7 +961,12 @@ public class SystemServiceImpl extends SuperSystemService implements SystemServi
 
     @Override
     public int getKuraSnapshotsCount() {
-        return getIntegerPropertyValue(KEY_KURA_SNAPSHOTS_COUNT, 10);
+        int count = getIntegerPropertyValue(KEY_KURA_SNAPSHOTS_COUNT, 10);
+        if (count < 2) {
+            logger.warn("Invalid value for property {}: {}. Using the minimum of 2.", KEY_KURA_SNAPSHOTS_COUNT, count);
+            return 2;
+        }
+        return count;
     }
 
     @Override
@@ -1558,7 +1563,7 @@ public class SystemServiceImpl extends SuperSystemService implements SystemServi
         final Optional<String> propertyValue = getProperty(propertyName);
         if (propertyValue.isPresent() && !propertyValue.get().trim().isEmpty()) {
             try {
-                return Integer.parseInt(propertyValue.get());
+                return Integer.parseInt(propertyValue.get().trim());
             } catch (NumberFormatException e) {
                 logger.error("Cannot parse integer value for property {}: {}. Set it to default {}.", propertyName,
                         propertyValue.get(), defaultValue, e);

@@ -2447,7 +2447,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         TreeSet<Long> sids = getSnapshotsInternal();
 
         int currCount = sids.size();
-        int maxCount = this.systemService.getKuraSnapshotsCount();
+        int maxCount = Math.max(2, this.systemService.getKuraSnapshotsCount());
+        // Keep the newest snapshot even when an older file cannot be removed.
+        sids.pollLast();
         while (currCount > maxCount && !sids.isEmpty()) { // stop if count reached or no more snapshots remain
 
             // preserve snapshot ID 0 as this will be considered the seeding

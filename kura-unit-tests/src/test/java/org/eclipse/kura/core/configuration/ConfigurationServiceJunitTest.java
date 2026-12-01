@@ -72,6 +72,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import org.mockito.ArgumentMatchers;
+import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
@@ -1782,7 +1783,7 @@ public class ConfigurationServiceJunitTest {
 
     @Test
     public void testGarbageCollectionOldSnapshotsZero() throws Throwable {
-        // test scenario where 0 snapshots are configured to remain, but snapshot_0.xml prevents deletion of all of them
+        // The minimum keeps both the seed snapshot and the newest snapshot.
         final String dir = this.temporaryDirectory.resolve("snapshots").toString();
 
         File d1 = new File(dir);
@@ -1807,7 +1808,6 @@ public class ConfigurationServiceJunitTest {
         SystemService systemServiceMock = mock(SystemService.class);
         cs.setSystemService(systemServiceMock);
 
-        // API doesn't state 0 snapshots is illegal return value
         when(systemServiceMock.getKuraSnapshotsCount()).thenReturn(0);
 
         try {
@@ -1819,15 +1819,16 @@ public class ConfigurationServiceJunitTest {
         verify(systemServiceMock, times(1)).getKuraSnapshotsCount();
 
         assertTrue(f0.exists(), "file not deleted");
-        assertFalse(f1.exists(), "file deleted");
+        assertTrue(f1.exists(), "newest file retained");
 
         f0.delete();
+        f1.delete();
         d1.delete();
     }
 
     @Test
     public void testGarbageCollectionOldSnapshotsZeroNoZero() throws Throwable {
-        // test scenario where 0 snapshots are configured to remain, but snapshot_0.xml is not present
+        // The minimum also applies on a gateway without snapshot_0.xml.
         final String dir = this.temporaryDirectory.resolve("snapshots").toString();
 
         File d1 = new File(dir);
@@ -1858,15 +1859,17 @@ public class ConfigurationServiceJunitTest {
 
         verify(systemServiceMock, times(1)).getKuraSnapshotsCount();
 
-        assertFalse(f0.exists(), "file deleted");
-        assertFalse(f1.exists(), "file deleted");
+        assertTrue(f0.exists(), "older file retained");
+        assertTrue(f1.exists(), "newest file retained");
 
+        f0.delete();
+        f1.delete();
         d1.delete();
     }
 
     @Test
     public void testGarbageCollectionOldSnapshotsZeroOnly() throws Throwable {
-        // test that 0 is left, even if not newest
+        // A configured count of one retains the seed and the newest snapshot.
         final String dir = this.temporaryDirectory.resolve("snapshots").toString();
 
         File d1 = new File(dir);
@@ -1906,15 +1909,16 @@ public class ConfigurationServiceJunitTest {
         assertTrue(f0.exists(), "file not deleted");
         assertFalse(f1.exists(), "file deleted");
         assertFalse(f2.exists(), "file deleted");
-        assertFalse(f3.exists(), "file deleted");
+        assertTrue(f3.exists(), "newest file retained");
 
+        f0.delete();
         f3.delete();
         d1.delete();
     }
 
     @Test
     public void testGarbageCollectionOldSnapshotsNoZero1() throws Throwable {
-        // no zero => newest is left
+        // Without a seed the two newest snapshots are retained.
 
         final String dir = this.temporaryDirectory.resolve("snapshots").toString();
 
@@ -1950,9 +1954,10 @@ public class ConfigurationServiceJunitTest {
         verify(systemServiceMock, times(1)).getKuraSnapshotsCount();
 
         assertFalse(f1.exists(), "file deleted");
-        assertFalse(f2.exists(), "file deleted");
+        assertTrue(f2.exists(), "second newest file retained");
         assertTrue(f3.exists(), "file not deleted");
 
+        f2.delete();
         f3.delete();
         d1.delete();
     }
@@ -2004,6 +2009,37 @@ public class ConfigurationServiceJunitTest {
         f0.delete();
         f3.delete();
         d1.delete();
+    }
+
+    @Test
+    void keepsNewestSnapshotWhenOlderFilesCannotBeDeleted() throws Throwable {
+        Path older = Files.writeString(this.temporaryDirectory.resolve("snapshot_121.xml"), "<snapshot/>");
+        Path second = Files.writeString(this.temporaryDirectory.resolve("snapshot_122.xml"), "<snapshot/>");
+        Path newest = Files.writeString(this.temporaryDirectory.resolve("snapshot_123.xml"), "<snapshot/>");
+        ConfigurationServiceImpl service = new TestConfigurationService() {
+
+            @Override
+            String getSnapshotsDirectory() {
+                return ConfigurationServiceJunitTest.this.temporaryDirectory.toString();
+            }
+        };
+        SystemService system = mock(SystemService.class);
+        when(system.getKuraSnapshotsCount()).thenReturn(2);
+        service.setSystemService(system);
+
+        Set<Path> blocked = Set.of(older, second);
+        try (MockedStatic<Files> fileOperations = Mockito.mockStatic(Files.class, invocation -> {
+            if (invocation.getMethod().getName().equals("deleteIfExists") && blocked.contains(invocation.getArgument(0))) {
+                throw new IOException("Fixture deletion failure");
+            }
+            return invocation.callRealMethod();
+        })) {
+            TestUtil.invokePrivate(service, "garbageCollectionOldSnapshots");
+        }
+
+        assertTrue(Files.exists(older));
+        assertTrue(Files.exists(second));
+        assertTrue(Files.exists(newest));
     }
 
     @Test
