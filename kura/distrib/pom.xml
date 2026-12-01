@@ -1654,9 +1654,9 @@
             </exclusions>
         </dependency>
         <dependency>
-            <groupId>org.eclipse.paho</groupId>
+            <groupId>p2.osgi.bundle</groupId>
             <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
-            <version>1.2.5</version>
+            <version>1.2.5-yofc.1</version>
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>

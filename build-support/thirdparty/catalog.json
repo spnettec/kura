@@ -55,6 +55,11 @@
     "reason": "existing desktop runtime"
   },
   {
+    "coordinates": "p2.osgi.bundle:org.eclipse.paho.client.mqttv3:1.2.5-yofc.1",
+    "source": "org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5",
+    "reason": "shared MQTT v3 runtime with RFC 6066 IP-literal TLS handling"
+  },
+  {
     "coordinates": "p2.osgi.bundle:org.eclipse.paho.mqttv5.client:1.2.5",
     "source": "org.eclipse.paho:org.eclipse.paho.mqttv5.client:1.2.5",
     "reason": "existing desktop runtime"

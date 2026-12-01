@@ -21,6 +21,7 @@
         <module>org.eclipse.milo.sdk-core</module>
         <module>org.eclipse.milo.stack-core</module>
         <module>org.eclipse.milo.transport</module>
+        <module>org.eclipse.paho.client.mqttv3</module>
         <module>org.eclipse.paho.mqttv5.client</module>
         <module>com.digitalpetri.fsm.strict-machine</module>
         <module>com.digitalpetri.netty.channel-fsm</module>

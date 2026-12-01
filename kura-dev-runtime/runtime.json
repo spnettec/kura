@@ -1460,7 +1460,7 @@
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5",
+      "coordinates": "p2.osgi.bundle:org.eclipse.paho.client.mqttv3:1.2.5-yofc.1",
       "symbolicName": "org.eclipse.paho.client.mqttv3"
     },
     {

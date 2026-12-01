@@ -1254,6 +1254,18 @@
         </dependency>
         <dependency>
             <groupId>p2.osgi.bundle</groupId>
+            <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+            <version>1.2.5-yofc.1</version>
+            <type>pom</type>
+            <exclusions>
+                <exclusion>
+                    <groupId>*</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+        <dependency>
+            <groupId>p2.osgi.bundle</groupId>
             <artifactId>org.eclipse.paho.mqttv5.client</artifactId>
             <version>1.2.5</version>
             <type>pom</type>
@@ -2489,12 +2501,6 @@
                                     <destFileName>org.eclipse.osgi-technology.rest-org.eclipse.osgitech.rest-1.2.3.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
-                                    <groupId>org.eclipse.paho</groupId>
-                                    <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
-                                    <version>1.2.5</version>
-                                    <destFileName>org.eclipse.paho-org.eclipse.paho.client.mqttv3-1.2.5.jar</destFileName>
-                                </artifactItem>
-                                <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.core.contenttype</artifactId>
                                     <version>3.9.800</version>
@@ -2949,6 +2955,12 @@
                                     <artifactId>org.eclipse.milo.transport</artifactId>
                                     <version>1.1.2</version>
                                     <destFileName>p2.osgi.bundle-org.eclipse.milo.transport-1.1.2.jar</destFileName>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>p2.osgi.bundle</groupId>
+                                    <artifactId>org.eclipse.paho.client.mqttv3</artifactId>
+                                    <version>1.2.5-yofc.1</version>
+                                    <destFileName>p2.osgi.bundle-org.eclipse.paho.client.mqttv3-1.2.5-yofc.1.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>p2.osgi.bundle</groupId>
