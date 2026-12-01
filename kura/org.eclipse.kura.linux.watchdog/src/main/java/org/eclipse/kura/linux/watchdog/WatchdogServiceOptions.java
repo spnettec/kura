@@ -19,6 +19,13 @@ import java.util.Objects;
 
 public class WatchdogServiceOptions {
 
+    enum WatchdogMode {
+        DIRECT, SYSTEMD
+    }
+
+    private static final ConfigurationProperty<String> PROPERTY_WATCHDOG_MODE = new ConfigurationProperty<>(
+            "watchdogMode", "direct");
+
     private static final ConfigurationProperty<Boolean> PROPERTY_ENABLED = new ConfigurationProperty<>("enabled",
             false);
     private static final ConfigurationProperty<Integer> PROPERTY_PING_INTERVAL = new ConfigurationProperty<>(
@@ -39,6 +46,15 @@ public class WatchdogServiceOptions {
         if (getPingInterval() <= 0) {
             throw new IllegalArgumentException("pingInterval must be positive");
         }
+        getWatchdogMode();
+    }
+
+    WatchdogMode getWatchdogMode() {
+        return switch (PROPERTY_WATCHDOG_MODE.get(this.properties)) {
+        case "direct" -> WatchdogMode.DIRECT;
+        case "systemd" -> WatchdogMode.SYSTEMD;
+        default -> throw new IllegalArgumentException("watchdogMode must be direct or systemd");
+        };
     }
 
     public boolean isEnabled() {
@@ -68,7 +84,7 @@ public class WatchdogServiceOptions {
     @Override
     public int hashCode() {
         return Objects.hash(isEnabled(), getPingInterval(), getWatchdogDevice(), getRebootCauseFilePath(),
-                isFailOnUnavailableDevice());
+                isFailOnUnavailableDevice(), getWatchdogMode());
     }
 
     @Override
@@ -83,7 +99,8 @@ public class WatchdogServiceOptions {
         return isEnabled() == other.isEnabled() && Objects.equals(getPingInterval(), other.getPingInterval())
                 && Objects.equals(getWatchdogDevice(), other.getWatchdogDevice())
                 && Objects.equals(getRebootCauseFilePath(), other.getRebootCauseFilePath())
-                && isFailOnUnavailableDevice() == other.isFailOnUnavailableDevice();
+                && isFailOnUnavailableDevice() == other.isFailOnUnavailableDevice()
+                && getWatchdogMode() == other.getWatchdogMode();
     }
 
     private static class ConfigurationProperty<T> {

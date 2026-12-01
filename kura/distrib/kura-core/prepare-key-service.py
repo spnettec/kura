@@ -135,8 +135,15 @@ def bind_published_predecessors(manifest, paths):
         require(value['schema'] == 2 and value['protocol'] == 2
                 and set(value) == {'schema', 'protocol', 'files', 'units', 'generation'}
                 and set(generation) - {field} == {'writerProtocol', 'unitSha256', 'files', 'readers'})
+        main_unit = generation['unitSha256']
+        incoming_main_unit = manifest['generation']['unitSha256']
+        # The exact Main unit transition only adds NotifyAccess=main. Both
+        # manifests retain their own unit digests for runtime verification.
+        if (main_unit == 'c800ae9e66c20a40ffe2b3b32df9fcc369ca0263660632ce1d8eba87ddf3daa2'
+                and incoming_main_unit == '0034efbe8d8117872e7ae6272dbbb18d1f8d303cd115ed799089f164b6ad8ac1'):
+            main_unit = incoming_main_unit
         return (value['units'], stable_assets(value['files']), generation['writerProtocol'],
-                generation['unitSha256'], generation['readers'], stable_assets(generation['files']))
+                main_unit, generation['readers'], stable_assets(generation['files']))
 
     contract = boot_contract(manifest)
     hashes = set()

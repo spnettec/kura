@@ -38,6 +38,17 @@
             max="60000"
             description="%refreshIntervalDesc"/>
 
+        <AD id="watchdogMode"
+            name="%watchdogMode"
+            type="String"
+            cardinality="0"
+            required="true"
+            default="direct"
+            description="%watchdogModeDesc">
+            <Option label="%watchdogModeDirect" value="direct"/>
+            <Option label="%watchdogModeSystemd" value="systemd"/>
+        </AD>
+
         <AD id="watchdogDevice"
             name="%devicePath"
             type="String"

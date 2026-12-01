@@ -35,6 +35,7 @@ import org.eclipse.kura.KuraErrorCode;
 import org.eclipse.kura.KuraException;
 import org.eclipse.kura.configuration.ConfigurableComponent;
 import org.eclipse.kura.core.system.reboot.RebootBrokerClient;
+import org.eclipse.kura.linux.watchdog.WatchdogServiceOptions.WatchdogMode;
 import org.eclipse.kura.watchdog.CriticalComponent;
 import org.eclipse.kura.watchdog.WatchdogService;
 import org.eclipse.kura.watchdog.WatchdogState;
@@ -64,9 +65,11 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     private ScheduledExecutorService pollExecutor;
     private ScheduledFuture<?> pollTask;
     private final AtomicReference<WatchdogDevice> device = new AtomicReference<>();
+    private SystemdWatchdog systemdWatchdog;
     private volatile WatchdogServiceOptions options;
     private final Object lifecycleLock = new Object();
     private volatile boolean stopping;
+    private volatile boolean watchdogTransitionBlocked;
 
     private final Object statusLock = new Object();
     private WatchdogState state = WatchdogState.DISABLED;
@@ -79,6 +82,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     protected void activate(Map<String, Object> properties) {
         synchronized (this.lifecycleLock) {
             this.stopping = false;
+            this.watchdogTransitionBlocked = false;
             this.options = null;
             this.criticalComponentRegistrations = new CopyOnWriteArrayList<>();
             this.pollExecutor = Executors.newSingleThreadScheduledExecutor();
@@ -94,7 +98,13 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             this.stopping = true;
         }
         cancelPollTask();
-        shutdownPollExecutor();
+        boolean stopped = shutdownPollExecutor();
+        if (stopped && this.systemdWatchdog != null) {
+            if (!this.systemdWatchdog.allowShutdown(getGracePeriod())) {
+                logger.warn("Failed to extend systemd watchdog during shutdown");
+            }
+            this.systemdWatchdog = null;
+        }
         if (this.device.get() != null) {
             refreshWatchdog();
             closeWatchdogDevice();
@@ -108,7 +118,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             if (this.stopping || this.pollExecutor == null) {
                 throw new IllegalStateException("Watchdog service is not active");
             }
-            if (newOptions.equals(this.options)) {
+            if (newOptions.equals(this.options) && !this.watchdogTransitionBlocked) {
                 logger.info("Watchdog configuration unchanged. Skipping update");
                 return;
             }
@@ -128,8 +138,10 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
                     return;
                 }
                 cancelPollTask();
-                if (this.device.get() != null) {
-                    disableWatchdog();
+                this.watchdogTransitionBlocked = !releasePreviousWatchdog(newOptions);
+                if (this.watchdogTransitionBlocked) {
+                    scheduleCriticalComponentsCheck(newOptions);
+                    return;
                 }
                 doUpdate(newOptions);
             });
@@ -142,11 +154,39 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
 
     private boolean isWatchdogToggleRequired(final WatchdogServiceOptions newOptions) {
         return this.options == null || this.options.isEnabled() != newOptions.isEnabled()
+                || this.options.getWatchdogMode() != newOptions.getWatchdogMode()
                 || !this.options.getWatchdogDevice().equals(newOptions.getWatchdogDevice());
     }
 
     private boolean isPingIntervalChanged(final WatchdogServiceOptions newOptions) {
         return this.options == null || !this.options.getPingInterval().equals(newOptions.getPingInterval());
+    }
+
+    private boolean releasePreviousWatchdog(WatchdogServiceOptions next) {
+        boolean useSystemd = next.isEnabled() && next.getWatchdogMode() == WatchdogMode.SYSTEMD;
+        if (this.systemdWatchdog != null && !useSystemd) {
+            if (!this.systemdWatchdog.disarm()) {
+                setState(WatchdogState.DEVICE_UNAVAILABLE, "Unable to disarm the systemd watchdog");
+                return false;
+            }
+            this.systemdWatchdog = null;
+        }
+
+        if (this.device.get() != null) {
+            if (useSystemd) {
+                try {
+                    this.device.get().disarm();
+                } catch (IOException e) {
+                    logger.warn("Unable to release hardware watchdog for systemd supervision", e);
+                    setState(WatchdogState.DEVICE_UNAVAILABLE, "Unable to disarm the hardware watchdog");
+                    return false;
+                }
+                closeWatchdogDevice();
+            } else {
+                disableWatchdog();
+            }
+        }
+        return true;
     }
 
     protected void stopWatchdogd() {
@@ -196,6 +236,10 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         if (this.rebootOutcome == RebootOutcome.NOT_STARTED) {
             this.refreshDeadlineAfterRebootRequest = null;
         }
+        if (newOptions.getWatchdogMode() == WatchdogMode.SYSTEMD) {
+            startSystemdSupervision(newOptions);
+            return;
+        }
         this.device.set(null);
 
         final Optional<String> unavailableReason = openWatchdogDevice(newOptions.getWatchdogDevice(), true);
@@ -205,6 +249,45 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         }
 
         startSupervision(newOptions);
+    }
+
+    private void startSystemdSupervision(WatchdogServiceOptions options) {
+        deleteWatchdogEnabledTemporaryFile(options);
+        try {
+            var watchdog = this.systemdWatchdog == null ? createSystemdWatchdog() : this.systemdWatchdog;
+            if (watchdog.arm(options.getPingInterval())) {
+                this.systemdWatchdog = watchdog;
+                recordSystemdRefresh();
+            } else {
+                setSystemdUnavailable();
+            }
+        } catch (UnsatisfiedLinkError e) {
+            logger.warn("Systemd watchdog native library unavailable", e);
+            setSystemdUnavailable();
+        }
+        // A missing notification socket still permits critical components to
+        // use the same reboot broker as hardware watchdog mode.
+        scheduleCriticalComponentsCheck(options);
+    }
+
+    SystemdWatchdog createSystemdWatchdog() {
+        return new SystemdWatchdog();
+    }
+
+    private void recordSystemdRefresh() {
+        synchronized (this.statusLock) {
+            this.lastRefreshTime = Instant.now();
+            if (!this.watchdogTransitionBlocked && this.rebootOutcome == RebootOutcome.NOT_STARTED) {
+                this.state = WatchdogState.SUPERVISING;
+                this.failureReason = null;
+            }
+        }
+    }
+
+    private void setSystemdUnavailable() {
+        if (this.rebootOutcome == RebootOutcome.NOT_STARTED) {
+            setState(WatchdogState.DEVICE_UNAVAILABLE, "Systemd watchdog notification unavailable");
+        }
     }
 
     private Optional<String> openWatchdogDevice(final String watchdogDevice, final boolean firstAttempt) {
@@ -267,6 +350,9 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
 
     private long getRefreshInterval(final WatchdogServiceOptions newOptions) {
         final int pingInterval = newOptions.getPingInterval();
+        if (this.systemdWatchdog != null) {
+            return this.systemdWatchdog.refreshIntervalMillis(pingInterval);
+        }
         final int hardwareTimeout = getHardwareTimeout();
         if (hardwareTimeout <= 0 || pingInterval <= hardwareTimeout / 2) {
             return pingInterval;
@@ -441,7 +527,8 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             } else {
                 this.state = WatchdogState.REBOOT_REQUESTED;
             }
-            this.devicePath = newOptions.getWatchdogDevice();
+            this.devicePath = newOptions.getWatchdogMode() == WatchdogMode.DIRECT
+                    ? newOptions.getWatchdogDevice() : null;
             this.refreshIntervalMs = newOptions.getPingInterval();
             this.lastRefreshTime = null;
         }
@@ -614,6 +701,14 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     }
 
     private void refreshWatchdog() {
+        if (this.systemdWatchdog != null) {
+            if (this.systemdWatchdog.keepAlive()) {
+                recordSystemdRefresh();
+            } else {
+                setSystemdUnavailable();
+            }
+            return;
+        }
         try {
             final WatchdogDevice currentDevice = this.device.get();
             if (currentDevice == null) {
@@ -663,10 +758,10 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         }
     }
 
-    private void shutdownPollExecutor() {
+    private boolean shutdownPollExecutor() {
         final ScheduledExecutorService executor = this.pollExecutor;
         if (executor == null) {
-            return;
+            return true;
         }
         executor.shutdownNow();
         boolean interrupted = false;
@@ -684,6 +779,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             if (!executor.isTerminated()) {
                 logger.warn("Watchdog executor did not terminate before the shutdown deadline");
             }
+            return executor.isTerminated();
         } finally {
             this.pollExecutor = null;
             if (interrupted) {

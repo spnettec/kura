@@ -22,6 +22,11 @@ class SafeWatchdogService extends WatchdogServiceImpl {
     }
 
     @Override
+    SystemdWatchdog createSystemdWatchdog() {
+        throw new AssertionError("A test must not contact the real systemd notification socket");
+    }
+
+    @Override
     protected void stopWatchdogd() {
         throw new AssertionError("A test must not stop an operating-system service");
     }

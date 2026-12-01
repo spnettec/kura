@@ -368,6 +368,30 @@ class GenerationPackageTest(unittest.TestCase):
                 self.assertNotIn('publishedPredecessorManifestSha256s', candidate['generation'])
                 self.assertEqual(original, path.read_bytes())
 
+    def test_main_watchdog_notify_access_transition_requires_exact_forward_hashes(self):
+        previous_unit = 'c800ae9e66c20a40ffe2b3b32df9fcc369ca0263660632ce1d8eba87ddf3daa2'
+        incoming_unit = '0034efbe8d8117872e7ae6272dbbb18d1f8d303cd115ed799089f164b6ad8ac1'
+        for incoming, previous, allowed in ((incoming_unit, previous_unit, True),
+                                             (previous_unit, incoming_unit, False),
+                                             (incoming_unit, '0' * 64, False)):
+            with self.subTest(incoming=incoming, previous=previous):
+                candidate = json.loads(json.dumps(self.manifest))
+                candidate['generation']['unitSha256'] = incoming
+                prior = json.loads(json.dumps(candidate))
+                prior['generation']['unitSha256'] = previous
+                path = self.root / 'main-watchdog-predecessor.json'
+                original = service.encode(prior)
+                path.write_bytes(original)
+                if allowed:
+                    self.builder.bind_published_predecessors(candidate, (path,))
+                    self.assertEqual([hashlib.sha256(original).hexdigest()],
+                                     candidate['generation']['publishedPredecessorManifestSha256s'])
+                    self.assertEqual(incoming, candidate['generation']['unitSha256'])
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.builder.bind_published_predecessors(candidate, (path,))
+                self.assertEqual(original, path.read_bytes())
+
     def test_credential_selector_transition_is_forward_and_byte_bound(self):
         selector = 'bin/kura_credential_env.sh'
         old = '6120594db40f263e01471d91813806dcefec04de539fa7ea14c901da95fce655'
