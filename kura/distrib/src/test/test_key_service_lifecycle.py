@@ -405,6 +405,9 @@ class LifecycleTest(unittest.TestCase):
 
         self.policy.runner = detect('lxc')
         self.policy.no_overrides()
+        scoped = self.root / lifecycle.RECOVERY_CONTAINER_DROPIN.lstrip('/')
+        self.write(scoped, lifecycle.RECOVERY_CONTAINER_SETTINGS, 0o600)
+        self.policy.no_overrides()
         store = key_store.Store(self.root)
         with patch.object(key_store, 'paired_lifecycle', return_value=types.SimpleNamespace(Lifecycle=lambda *_: self.policy)):
             store.dropins_safe()
@@ -412,6 +415,10 @@ class LifecycleTest(unittest.TestCase):
         with self.assertRaisesRegex(lifecycle.Refused, 'requires its LXC runtime'):
             self.policy.no_overrides()
         self.policy.runner = detect('lxc')
+        self.write(scoped, lifecycle.RECOVERY_CONTAINER_SETTINGS + b'NoNewPrivileges=no\n')
+        with self.assertRaisesRegex(lifecycle.Refused, 'Unexpected Kura recovery container settings'):
+            self.policy.no_overrides()
+        scoped.unlink()
         self.write(adapter, profile + b'# Changed\n', 0o644)
         with self.assertRaisesRegex(lifecycle.Refused, 'Unrecognized container systemd adapter'):
             self.policy.no_overrides()
@@ -422,6 +429,28 @@ class LifecycleTest(unittest.TestCase):
             self.policy.no_overrides()
         with self.assertRaisesRegex(key_store.Refused, 'requires a reviewed migration'):
             store.dropins_safe()
+
+    def test_container_recovery_profile_preserves_the_vendor_directives(self):
+        package_install = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
+        original = (package_install / 'kura-key-recovery.service').read_bytes().splitlines()
+        self.assertTrue(set(lifecycle.RECOVERY_CONTAINER_SETTINGS.splitlines()) <= set(original))
+
+    def test_recovery_container_profile_publishes_once_on_the_reviewed_platform(self):
+        target = self.root / lifecycle.RECOVERY_CONTAINER_DROPIN.lstrip('/')
+        manifest = self.policy.assets()
+        self.policy.install_recovery_container_settings(manifest)
+        self.assertFalse(target.exists())
+        adapter = self.root / lifecycle.CONTAINER_ADAPTER_DROPIN.lstrip('/')
+        self.write(adapter, b'fixture adapter')
+        with patch.object(self.policy, 'check_container_adapter'), patch.object(
+                service, 'rename_no_replace', side_effect=lambda source, target: Path(source).rename(target)) as rename:
+            self.policy.install_recovery_container_settings(manifest)
+            original = target.stat()
+            self.policy.install_recovery_container_settings(manifest)
+            rename.assert_called_once()
+        self.assertEqual(lifecycle.RECOVERY_CONTAINER_SETTINGS, target.read_bytes())
+        self.assertEqual(original.st_ino, target.stat().st_ino)
+
         self.assertFalse(self.policy.state.exists())
 
     def test_writable_empty_dropin_directory_is_not_trusted(self):
