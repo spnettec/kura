@@ -99,13 +99,14 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
 
     @Override
     public long snapshot() throws KuraException {
+        long id = audit(super::snapshot, "Take snapshot");
         postConfigurationChangedEvent("");
-        return audit(super::snapshot, "Take snapshot");
+        return id;
     }
 
     @Override
     public long rollback() throws KuraException {
-        postConfigurationChangedEvent("");
+        // rollback(long) publishes the event after the selected snapshot is restored.
         return audit(() -> super.rollback(), "Rollback latest snapshot");
     }
 
