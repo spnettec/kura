@@ -112,6 +112,7 @@ public abstract class AbstractJwtRestScenario {
         this.tokenServices = new TokenServicesFixture();
         this.rest.setUserAdmin(this.identities.userAdmin);
         this.rest.setIdentityService(this.identities.service);
+        this.rest.bindIdentityPersistence(change -> change.apply());
         this.rest.setCryptoService(this.identities.crypto);
         this.rest.setPasswordStrengthVerificationService(this.identities.passwordStrength);
         this.banner.activate(Map.of());

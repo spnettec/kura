@@ -43,6 +43,7 @@ import org.eclipse.kura.internal.rest.auth.SessionRestService;
 import org.eclipse.kura.internal.rest.auth.jwt.JwtAuthenticationProvider;
 import org.eclipse.kura.internal.rest.auth.jwt.JwtRestService;
 import org.eclipse.kura.internal.rest.body.RequestBodySizeLimiter;
+import org.eclipse.kura.internal.useradmin.store.persistence.IdentityPersistence;
 import org.eclipse.kura.rest.auth.AuthenticationProvider;
 import org.eclipse.kura.security.token.TokenIssuingService;
 import org.eclipse.kura.security.token.TokenVerificationService;
@@ -75,6 +76,7 @@ public class RestService implements ConfigurableComponent {
     private UserAdmin userAdmin;
     private ConfigurationAdmin configurationAdmin;
     private IdentityService identityService;
+    private volatile IdentityPersistence identityPersistence;
 
     private RestServiceOptions options;
 
@@ -111,6 +113,16 @@ public class RestService implements ConfigurableComponent {
 
     public void setIdentityService(final IdentityService identityService) {
         this.identityService = identityService;
+    }
+
+    public synchronized void bindIdentityPersistence(final IdentityPersistence persistence) {
+        this.identityPersistence = persistence;
+    }
+
+    public synchronized void unbindIdentityPersistence(final IdentityPersistence persistence) {
+        if (this.identityPersistence == persistence) {
+            this.identityPersistence = null;
+        }
     }
 
     public synchronized void bindTokenIssuingService(final TokenIssuingService tokenIssuingService) {
@@ -206,7 +218,7 @@ public class RestService implements ConfigurableComponent {
                 Collections.singleton(BASE_PATH + XSRF_TOKEN_PATH));
 
         this.authRestService = new SessionRestService(userAdminHelper, restSessionHelper, this.configurationAdmin,
-                this.passwordStrengthVerificationService, this.loginBannerService);
+                this.passwordStrengthVerificationService, this.loginBannerService, () -> this.identityPersistence);
 
         this.registeredServices.add(bundleContext.registerService(SessionRestService.class, this.authRestService,
                 RestServiceUtils.resourceProperties()));

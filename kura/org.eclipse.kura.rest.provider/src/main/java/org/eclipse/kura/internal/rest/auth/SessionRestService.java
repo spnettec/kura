@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import org.eclipse.kura.KuraException;
 import org.eclipse.kura.audit.AuditConstants;
@@ -33,6 +34,7 @@ import org.eclipse.kura.internal.rest.auth.dto.UsernamePasswordDTO;
 import org.eclipse.kura.internal.rest.auth.dto.XsrfTokenDTO;
 import org.eclipse.kura.internal.rest.body.annotation.MaxRequestBodySize;
 import org.eclipse.kura.internal.rest.provider.RestServiceOptions;
+import org.eclipse.kura.internal.useradmin.store.persistence.IdentityPersistence;
 import org.eclipse.kura.request.handler.jaxrs.DefaultExceptionHandler;
 import org.eclipse.kura.util.useradmin.UserAdminHelper;
 import org.eclipse.kura.util.useradmin.UserAdminHelper.AuthenticationException;
@@ -75,17 +77,19 @@ public class SessionRestService {
     private final ConfigurationAdmin configAdmin;
     private final PasswordStrengthVerificationService passwordStrengthVerificationService;
     private final LoginBannerService loginBannerService;
+    private final Supplier<IdentityPersistence> identityPersistence;
     private RestServiceOptions options;
 
     public SessionRestService(final UserAdminHelper userAdminHelper, final RestSessionHelper restSessionHelper,
             final ConfigurationAdmin configurationAdmin,
             final PasswordStrengthVerificationService passwordStrengthVerificationService,
-            final LoginBannerService loginBannerService) {
+            final LoginBannerService loginBannerService, final Supplier<IdentityPersistence> identityPersistence) {
         this.userAdminHelper = userAdminHelper;
         this.restSessionHelper = restSessionHelper;
         this.configAdmin = configurationAdmin;
         this.passwordStrengthVerificationService = passwordStrengthVerificationService;
         this.loginBannerService = loginBannerService;
+        this.identityPersistence = identityPersistence;
     }
 
     public void setOptions(final RestServiceOptions options) {
@@ -206,23 +210,38 @@ public class SessionRestService {
                         INVALID_SESSION_MESSAGE);
             }
 
-            this.userAdminHelper.verifyUsernamePassword(username.get(), passwordUpdate.getCurrentPassword());
-
-            final String newPassword = passwordUpdate.getNewPassword();
-
-            validatePasswordStrength(newPassword);
-
-            this.userAdminHelper.changeUserPassword(username.get(), passwordUpdate.getNewPassword());
+            persistPasswordChange(username.get(), passwordUpdate);
 
             final HttpSession session = this.restSessionHelper.createNewAuthenticatedSession(request, username.get());
             this.restSessionHelper.unlockSession(session);
 
-        } catch (final AuthenticationException e) {
-            invalidateCurrentSession(request);
-            handleAuthenticationException(e);
         } catch (final Exception e) {
             invalidateCurrentSession(request);
             throw e;
+        }
+    }
+
+    private void persistPasswordChange(final String username, final UpdatePasswordDTO passwordUpdate) {
+        final IdentityPersistence persistence = this.identityPersistence.get();
+        if (persistence == null) {
+            throw DefaultExceptionHandler.buildWebApplicationException(Status.SERVICE_UNAVAILABLE,
+                    "Identity persistence is unavailable");
+        }
+        try {
+            persistence.commit(() -> {
+                try {
+                    this.userAdminHelper.verifyUsernamePassword(username, passwordUpdate.getCurrentPassword());
+                    final String newPassword = passwordUpdate.getNewPassword();
+                    validatePasswordStrength(newPassword);
+                    this.userAdminHelper.changeUserPassword(username, newPassword);
+                } catch (final AuthenticationException e) {
+                    handleAuthenticationException(e);
+                }
+            });
+        } catch (final KuraException e) {
+            auditLogger.warn(AUDIT_FORMAT_STRING, AuditContext.currentOrInternal(), "Password could not be saved");
+            throw DefaultExceptionHandler.buildWebApplicationException(Status.SERVICE_UNAVAILABLE,
+                    "Password could not be saved");
         }
     }
 

@@ -45,6 +45,10 @@
   <reference name="IdentityService" cardinality="0..1" policy="dynamic"
   		interface="org.eclipse.kura.identity.IdentityService"
   		bind="setIdentityService"/>
+  <reference name="IdentityPersistence" cardinality="0..1" policy="dynamic"
+          interface="org.eclipse.kura.internal.useradmin.store.persistence.IdentityPersistence"
+          bind="bindIdentityPersistence"
+          unbind="unbindIdentityPersistence"/>
   <reference name="TokenIssuingService" cardinality="0..1" policy="dynamic"
   		interface="org.eclipse.kura.security.token.TokenIssuingService"
   		bind="bindTokenIssuingService"

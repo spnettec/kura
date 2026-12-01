@@ -17,9 +17,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import com.eclipsesource.json.Json;
 import com.eclipsesource.json.JsonObject;
 import org.eclipse.kura.KuraException;
+import org.eclipse.kura.KuraErrorCode;
 import org.eclipse.kura.rest.provider.test.util.AbstractJwtRestScenario;
 import org.junit.jupiter.api.Test;
 
@@ -36,6 +38,11 @@ class PasswordChangeSessionTest extends AbstractJwtRestScenario {
     }
 
     private void changePasswordAndCheckSession(String newPassword) throws Exception {
+        AtomicInteger commits = new AtomicInteger();
+        this.rest.bindIdentityPersistence(change -> {
+            change.apply();
+            commits.incrementAndGet();
+        });
         identities().passwordStrength.updated(Map.of("new.password.min.length", 1));
         identities().create("foo", "bar", List.of("rest.assets"));
         identities().requirePasswordChange("foo");
@@ -50,6 +57,7 @@ class PasswordChangeSessionTest extends AbstractJwtRestScenario {
                 Map.of("Content-Type", "application/json", "X-XSRF-Token", xsrf),
                 new JsonObject().add("currentPassword", "bar").add("newPassword", newPassword).toString());
         assertEquals(204, changed.statusCode(), changed.body());
+        assertEquals(1, commits.get());
         identities().service.checkPassword("foo", newPassword.toCharArray());
         assertThrows(KuraException.class, () -> identities().service.checkPassword("foo", "bar".toCharArray()));
 
@@ -66,6 +74,28 @@ class PasswordChangeSessionTest extends AbstractJwtRestScenario {
                 Map.of("X-XSRF-Token", refreshedXsrf), null);
         assertEquals(200, resource.statusCode(), resource.body());
         assertEquals("ok", resource.body());
+    }
+
+    @Test
+    void passwordChangeCannotUnlockSessionWhenPersistenceFails() throws Exception {
+        identities().passwordStrength.updated(Map.of("new.password.min.length", 1));
+        identities().create("foo", "bar", List.of("rest.assets"));
+        identities().requirePasswordChange("foo");
+        this.rest.bindIdentityPersistence(change -> {
+            throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, "Test persistence failure");
+        });
+        HttpResponse<String> login = sendRequest("POST", "session/v1/login/password",
+                Map.of("Content-Type", "application/json"), "{\"username\":\"foo\",\"password\":\"bar\"}");
+        assertEquals(200, login.statusCode(), login.body());
+        String xsrf = xsrfToken();
+
+        HttpResponse<String> changed = sendRequest("POST", "session/v1/changePassword",
+                Map.of("Content-Type", "application/json", "X-XSRF-Token", xsrf),
+                new JsonObject().add("currentPassword", "bar").add("newPassword", "baz").toString());
+
+        assertEquals(503, changed.statusCode(), changed.body());
+        identities().service.checkPassword("foo", "bar".toCharArray());
+        assertEquals(401, sendRequest("GET", "jwttest/assets", Map.of("X-XSRF-Token", xsrf), null).statusCode());
     }
 
     private String xsrfToken() {
