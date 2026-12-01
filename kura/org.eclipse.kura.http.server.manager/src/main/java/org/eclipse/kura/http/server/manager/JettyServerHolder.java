@@ -47,6 +47,7 @@ import org.eclipse.jetty.server.SecureRequestCustomizer;
 import org.eclipse.jetty.server.Server;
 import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.SslConnectionFactory;
+import org.eclipse.jetty.server.handler.GracefulHandler;
 import org.eclipse.jetty.server.handler.gzip.GzipHandler;
 import org.eclipse.jetty.session.DefaultSessionIdManager;
 import org.eclipse.jetty.session.HouseKeeper;
@@ -75,6 +76,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class JettyServerHolder {
 
     private static final Logger logger = LoggerFactory.getLogger(JettyServerHolder.class);
+    private static final long GRACEFUL_STOP_TIMEOUT_MS = 5_000;
 
     private DeflaterPool deflaterPool = new DeflaterPool(CompressionPool.DEFAULT_CAPACITY, Deflater.BEST_COMPRESSION,
             true);
@@ -89,6 +91,7 @@ public class JettyServerHolder {
 
         this.server = new Server(new QueuedThreadPool(200, 8));
         this.server.setErrorHandler(new KuraErrorHandler());
+        this.server.setStopTimeout(GRACEFUL_STOP_TIMEOUT_MS);
 
         final BundleContext context = FrameworkUtil.getBundle(JettyServerHolder.class).getBundleContext();
         this.workDir = new File(context.getDataFile(""), "jettyWorkDir_" + System.nanoTime());
@@ -129,7 +132,8 @@ public class JettyServerHolder {
                 EnumSet.of(DispatcherType.REQUEST));
         httpContext.addEventListener(eventListener);
 
-        this.server.setHandler(httpContext);
+        // A configuration request can trigger replacement of its own connector.
+        this.server.setHandler(new GracefulHandler(httpContext));
 
         DefaultSessionIdManager idMgr = new DefaultSessionIdManager(server);
         server.addBean(idMgr, true);
@@ -208,6 +212,7 @@ public class JettyServerHolder {
 
     private void customizeConnector(final ServerConnector serverConnector, final int port) {
         serverConnector.setPort(port);
+        serverConnector.setShutdownIdleTimeout(GRACEFUL_STOP_TIMEOUT_MS);
         for (final ConnectionFactory factory : serverConnector.getConnectionFactories()) {
             if (!(factory instanceof HttpConnectionFactory)) {
                 continue;

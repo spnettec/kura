@@ -24,6 +24,7 @@ import java.net.ServerSocket;
 import java.net.URI;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -38,18 +39,21 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import org.eclipse.jetty.io.ssl.SslHandshakeListener;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSocket;
 import javax.net.ssl.TrustManagerFactory;
 
 import org.bouncycastle.asn1.x500.X500Name;
@@ -83,6 +87,7 @@ import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSessionListener;
+import jakarta.servlet.ServletException;
 
 /** Actual manager, Jetty, filesystem keystore and TLS; explicit lifecycle replaces global SCR. */
 @Timeout(90)
@@ -221,6 +226,63 @@ class HttpServiceTest {
         configure(Map.of("https.ports", new Integer[] { 0 }));
         assertEquals(1, server().getConnectors().length);
         assertEquals(404, request(connector(0), true, false));
+    }
+
+    @Test
+    void shouldDeliverAnHttpsResponseWhenTheRequestReconfiguresItsConnector() throws Exception {
+        final CountDownLatch updateSubmitted = new CountDownLatch(1);
+        final CountDownLatch sendResponse = new CountDownLatch(1);
+        invoke("setDispatcherServlet", HttpServlet.class, new HttpServlet() {
+
+            @Override
+            protected void doPut(HttpServletRequest request, HttpServletResponse response)
+                    throws IOException, ServletException {
+                try {
+                    invoke("updated", Map.class, Map.of("http.ports", new Integer[] { 0 },
+                            "https.ports", new Integer[] { 0 }));
+                    updateSubmitted.countDown();
+                    if (!sendResponse.await(5, TimeUnit.SECONDS)) {
+                        throw new ServletException("Timed out waiting to send the configuration response");
+                    }
+                } catch (final InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ServletException(e);
+                } catch (final Exception e) {
+                    throw new ServletException(e);
+                }
+                response.getWriter().write("configuration saved");
+            }
+        });
+        createKeystore(false);
+        configure(Map.of("https.ports", new Integer[] { 0 }));
+        final Server original = server();
+        final ServerConnector originalConnector = connector(0);
+        final int port = originalConnector.getLocalPort();
+        final SSLContext ssl = clientContext(false);
+        try (final ExecutorService client = Executors.newSingleThreadExecutor()) {
+            final Future<String> reply = client.submit(() -> {
+                try (final SSLSocket socket = (SSLSocket) ssl.getSocketFactory().createSocket("127.0.0.1", port)) {
+                    socket.setSoTimeout(7_000);
+                    final String command = "PUT / HTTP/1.1\r\nHost: localhost\r\n"
+                            + "Content-Length: 0\r\nConnection: close\r\n\r\n";
+                    socket.getOutputStream().write(command.getBytes(StandardCharsets.US_ASCII));
+                    return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                }
+            });
+            try {
+                assertTrue(updateSubmitted.await(3, TimeUnit.SECONDS));
+                await(() -> !originalConnector.isOpen(), 3);
+                assertThrows(TimeoutException.class, () -> reply.get(300, TimeUnit.MILLISECONDS));
+            } finally {
+                sendResponse.countDown();
+            }
+            final String response = reply.get(7, TimeUnit.SECONDS);
+            assertTrue(response.startsWith("HTTP/1.1 200 "), response);
+            assertTrue(response.contains("configuration saved"), response);
+        }
+        drainManager();
+        assertTrue(original.isStopped());
+        assertEquals(2, server().getConnectors().length);
     }
 
     @Test
