@@ -2870,8 +2870,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     private OCD getRegisteredOCD(String pid) throws KuraException {
         // try to get the OCD from the registered ConfigurableComponents
         OCD registeredOCD = getOCDForPid(pid);
-        // otherwise try to get it from the registered SelfConfiguringComponents
-        if (registeredOCD == null) {
+        // Only a tracked self-configuring component owns a live definition for this PID.
+        if (registeredOCD == null && this.activatedSelfConfigComponents.contains(pid)) {
             ComponentConfiguration config = getSelfConfiguringComponentConfiguration(pid);
             if (config != null) {
                 registeredOCD = config.getDefinition();

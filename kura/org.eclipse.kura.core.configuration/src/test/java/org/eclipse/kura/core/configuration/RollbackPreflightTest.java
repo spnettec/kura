@@ -60,6 +60,25 @@ class RollbackPreflightTest {
             assertEquals("fixture snapshot bytes",Files.readString(directory.resolve("snapshot_1.xml")));
         }
     }
+    @Test
+    void rollbackDoesNotActivateUnownedServicesToObtainMetadata() throws Exception {
+        try (var core = new Fixture(directory)) {
+            String filter = "(kura.service.pid=" + EXTRA + ")";
+            ServiceReference<?> unrelated = mock(ServiceReference.class);
+            when(unrelated.getProperty(ConfigurationService.KURA_SERVICE_PID)).thenReturn(EXTRA);
+            when(core.bundles.getServiceReferences((String) null, filter)).thenReturn(new ServiceReference<?>[]{unrelated});
+            var properties = Map.<String, Object>of(ConfigurationService.KURA_SERVICE_PID, EXTRA,
+                    ConfigurationAdmin.SERVICE_FACTORYPID, "owned.factory", "value", "restored");
+            core.snapshots.add(new ComponentConfigurationImpl(EXTRA, null, properties));
+
+            core.rollback(1);
+
+            verify(core.bundles, never()).getService(unrelated);
+            assertEquals(2, core.metadataReads.get(), "registered self-configuring providers still supply metadata");
+            assertEquals(0, core.factoryDeletes.get());
+        }
+    }
+
     @Test void allMetadataReadsFinishBeforeTheFirstExternalApply() throws Exception {
         try(var core=new Fixture(directory)) {
             core.forbidReadsAfterDispatch=true;assertDoesNotThrow(()->core.rollback(1));
