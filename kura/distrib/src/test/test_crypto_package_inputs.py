@@ -3,6 +3,7 @@
 """A stale consumer must fail distribution preparation before an unusable deb."""
 import importlib.util
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 import zipfile
@@ -78,6 +79,35 @@ class CryptoPackageInputsTest(unittest.TestCase):
         self.consumer.unlink()
         with self.assertRaisesRegex(RuntimeError, 'Incomplete crypto API build inputs'):
             self.verify()
+
+    def test_private_jar_stage_is_independent_of_build_umask(self):
+        def make_jar(path, directory_mode, file_mode, payload):
+            with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for name, mode, data in (
+                    ('org/', stat.S_IFDIR | directory_mode, b''),
+                    ('org/Example.class', stat.S_IFREG | file_mode, payload),
+                ):
+                    entry = zipfile.ZipInfo(name)
+                    entry.create_system = 3
+                    entry.external_attr = mode << 16
+                    archive.writestr(entry, data, compress_type=zipfile.ZIP_DEFLATED)
+
+        published = self.root / 'published.jar'
+        fresh = self.root / 'fresh.jar'
+        staged = self.root / 'staged.jar'
+        make_jar(published, 0o755, 0o644, b'original')
+        make_jar(fresh, 0o700, 0o600, b'original')
+        source_bytes = fresh.read_bytes()
+        self.assertNotEqual(source_bytes, published.read_bytes())
+        PREPARE.stage_private_jar(fresh, staged)
+        self.assertEqual(staged.read_bytes(), published.read_bytes())
+        self.assertEqual(fresh.read_bytes(), source_bytes)
+
+        make_jar(fresh, 0o700, 0o600, b'changed')
+        PREPARE.stage_private_jar(fresh, staged)
+        self.assertNotEqual(staged.read_bytes(), published.read_bytes())
+        with zipfile.ZipFile(staged) as archive:
+            self.assertEqual(archive.read('org/Example.class'), b'changed')
 
 
 if __name__ == '__main__':

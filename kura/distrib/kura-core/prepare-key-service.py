@@ -9,6 +9,8 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -32,6 +34,24 @@ import kura_modem_reset as modem_reset
 def require(ok):
     if not ok:
         raise RuntimeError("Incomplete or unexpected gateway key-service build inputs")
+
+
+def stage_private_jar(source, destination):
+    # Maven records the build umask in the JAR directory. These files are read
+    # by Java from the archive, so use the published modes for regular entries.
+    # Leave timestamps, compressed contents and every other ZIP field intact.
+    raw = bytearray(source.read_bytes())
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        central = archive.start_dir
+        for entry in archive.infolist():
+            require(raw[central:central + 4] == b'PK\x01\x02')
+            kind = stat.S_IFDIR if entry.is_dir() else stat.S_IFREG
+            if entry.create_system == 3 and stat.S_IFMT(entry.external_attr >> 16) == kind:
+                mode = kind | (0o755 if entry.is_dir() else 0o644)
+                struct.pack_into('<I', raw, central + 38, (mode << 16) | (entry.external_attr & 0xffff))
+            # Skip the fixed header and then the name, extra and comment fields.
+            central += 46 + sum(struct.unpack_from('<HHH', raw, central + 28))
+    destination.write_bytes(raw)
 
 
 def verify_crypto_imports(assembly, modules=None):
@@ -163,7 +183,7 @@ def prepare(assembly, cipher_target, offline_target, predecessors=()):
     destination = assembly / "libexec/key-backup"
     destination.mkdir(parents=True, exist_ok=True)
     (destination / "lib").mkdir(exist_ok=True)
-    shutil.copyfile(jar, destination / "kura-key-crypto.jar")
+    stage_private_jar(jar, destination / "kura-key-crypto.jar")
     shutil.copyfile(bc, destination / "lib/bcprov-jdk18on-1.86.jar")
     # Canonical install path is fixed by the existing native service contract.
     main_unit = assembly / "install/kura.service"
@@ -183,7 +203,7 @@ def prepare(assembly, cipher_target, offline_target, predecessors=()):
     (recovery / "lib").mkdir(exist_ok=True)
     standalone = offline_target / "kura-offline-recovery-1.0.0-SNAPSHOT.jar"
     require(standalone.is_file() and not standalone.is_symlink())
-    shutil.copyfile(standalone, assembly / cohort.OFFLINE)
+    stage_private_jar(standalone, assembly / cohort.OFFLINE)
     for library in (offline_target / "lib").glob("*.jar"):
         require(library.is_file() and not library.is_symlink())
         shutil.copyfile(library, recovery / "lib" / library.name)
