@@ -106,6 +106,9 @@ class SqlcipherDriver {
             headers.putValue("Bundle-Version", headers.getValue("Bundle-Version") + "_sqlcipher_" + revision);
             headers.putValue("Require-Capability", headers.getValue("Require-Capability")
                     + ",osgi.native;filter:=\"(&(osgi.native.osname=Linux)(|(osgi.native.processor=aarch64)(osgi.native.processor=arm64)))\"");
+            // Equinox supplies the packaged library to System.loadLibrary when
+            // extraction to the process's temporary directory cannot execute.
+            headers.putValue("Bundle-NativeCode", JNI + ";osname=Linux;processor=aarch64");
             entry(out, JarFile.MANIFEST_NAME);
             manifest.write(out);
             out.closeEntry();
