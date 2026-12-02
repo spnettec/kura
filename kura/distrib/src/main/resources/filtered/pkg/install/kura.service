@@ -18,6 +18,7 @@ Group=kurad
 Environment=KURA_MANAGED_ICMP_PROBE=1
 Environment=KURA_MANAGED_FIREWALL_TABLES=1
 Environment=KURA_MANAGED_FIREWALL_PUBLICATION=1
+Environment=KURA_NM_STARTUP_ARGS=/etc/kura-startup/nm-owner.jvm.args
 UMask=0077
 Type=forking
 # Only the JVM may send watchdog notifications. The watchdog is enabled by Kura configuration.

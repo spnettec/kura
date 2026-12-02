@@ -9,6 +9,30 @@ umask 077
 DIR=$(cd "$(dirname "$0")/.." && pwd) || exit 1
 cd "$DIR" || exit 1
 
+# YOFC-KURA-PACKAGED-NM-ARGS-V1
+# The vendor unit supplies the fixed path. An unconfigured gateway still
+# starts normally. Once sealed, losing the argument file must block startup.
+if [ -n "${KURA_NM_STARTUP_ARGS:-}" ]; then
+  if [ "$KURA_NM_STARTUP_ARGS" != /etc/kura-startup/nm-owner.jvm.args ]; then
+    echo "Unsupported packaged NM argument path" >&2
+    exit 1
+  fi
+  if [ -e "$KURA_NM_STARTUP_ARGS" ] || [ -L "$KURA_NM_STARTUP_ARGS" ] ||
+     [ -e /etc/kura-startup/nm-native-ownership-profile.json ] ||
+     [ -L /etc/kura-startup/nm-native-ownership-profile.json ]; then
+    if [ -n "${KURA_JVM_ARGS_FILE:-}" ] ||
+       [ -L /etc/kura-startup ] ||
+       [ "$(stat -c '%u:%g:%a' /etc/kura-startup)" != 0:0:755 ] ||
+       [ -L "$KURA_NM_STARTUP_ARGS" ] ||
+       [ "$(stat -c '%u:%g:%a:%h' "$KURA_NM_STARTUP_ARGS")" != 0:0:644:1 ]; then
+      echo "Packaged NM startup requires the original Root-owned argument file" >&2
+      exit 1
+    fi
+    KURA_JVM_ARGS_FILE="$KURA_NM_STARTUP_ARGS"
+    unset JAVA_TOOL_OPTIONS JDK_JAVA_OPTIONS _JAVA_OPTIONS
+  fi
+fi
+
 # YOFC-KURA-ORDINARY-JVM-ARGS-V1
 # Optional administrator-owned argument file. With no setting the historical
 # launcher remains unchanged; this is independent of management-agent presence.

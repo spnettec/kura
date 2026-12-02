@@ -9,6 +9,7 @@ import runpy
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -23,6 +24,8 @@ class OrdinaryLauncherTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='kura-ordinary-shell-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        self.nm_startup = self.root / 'nm-startup'
+        self.nm_args = self.nm_startup / 'nm-owner.jvm.args'
         (self.root / 'data').mkdir(mode=0o700)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
@@ -46,6 +49,7 @@ class OrdinaryLauncherTests(unittest.TestCase):
             source = source.replace('/tmp/.kura/configuration', str(self.root / 'configuration'))
             source = source.replace('/var/run/kura.pid', str(self.root / 'kura.pid'))
             source = source.replace('/var/log/', str(self.root) + '/')
+            source = source.replace('/etc/kura-startup', str(self.nm_startup))
             for key, value in {'kura.mem.size': '512m', 'kura.os.version': 'linux', 'kura.arch': 'arm64', 'target.device': 'linux', 'org.eclipse.equinox.launcher.version': 'fixture'}.items():
                 source = source.replace('@' + key + '@', value).replace('${' + key + '}', value)
             (self.bin / name).write_text(source)
@@ -108,6 +112,8 @@ sys.exit(module['main'](sys.argv[1:]))
         env = dict(os.environ, YOFC_LAUNCH_ARGUMENTS=str(self.record))
         env.update(extra_env or {})
         env.pop('KURA_JVM_ARGS_FILE', None)
+        if not extra_env or 'KURA_NM_STARTUP_ARGS' not in extra_env:
+            env.pop('KURA_NM_STARTUP_ARGS', None)
         env['CREDENTIALS_DIRECTORY'] = str(self.credentials)
         env['YOFC_TEST_ADMISSION_RECORD'] = str(self.admission)
         env['YOFC_TEST_ADMISSION_DENY'] = '1' if root_denies else '0'
@@ -116,6 +122,38 @@ sys.exit(module['main'](sys.argv[1:]))
             env['KURA_JVM_ARGS_FILE'] = str(argument_file)
         interpreter = '/bin/bash' if script == 'start_kura.sh' else '/bin/sh'
         return subprocess.run([interpreter, str(self.bin / script), *arguments], env=env, capture_output=True, text=True, timeout=20 if extra_env else 5, pass_fds=pass_fds)
+
+    @unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'Root-owned Linux launcher inputs required')
+    def test_vendor_nm_binding_preserves_default_start_and_refuses_lost_sealed_arguments(self):
+        opts = {'KURA_NM_STARTUP_ARGS': str(self.nm_args)}
+        result = self.launch(extra_env=opts)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('@' + str(self.nm_args), self.args())
+
+        self.nm_startup.mkdir(mode=0o755)
+        self.nm_startup.chmod(0o755)
+        witness = self.nm_startup / 'nm-native-ownership-profile.json'
+        witness.touch(mode=0o600)
+        result = self.launch(extra_env=opts)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires the original Root-owned argument file', result.stderr)
+
+        self.nm_args.write_text('-Dkura.management.ordinary.verification.enabled=true\n')
+        self.nm_args.chmod(0o644)
+        injected = {'JAVA_TOOL_OPTIONS':'-Dinjected=yes', 'JDK_JAVA_OPTIONS':'-Dother=yes', '_JAVA_OPTIONS':'-Dlast=yes'}
+        java = self.fake / 'java'
+        data = java.read_text()
+        java.write_text(data.replace('import json,os,sys\n',
+            'import json,os,sys\nassert not ({"JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS"} & os.environ.keys())\n'))
+        self.record.unlink()
+        result = self.launch(extra_env={**opts, **injected})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[0], '@' + str(self.nm_args))
+
+        self.nm_args.chmod(0o666)
+        result = self.launch(extra_env=opts)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('requires the original Root-owned argument file', result.stderr)
 
     def test_existing_equinox_process_refuses_before_publication(self):
         (self.fake / 'pgrep').write_text('#!/bin/sh\necho 1234\n')
