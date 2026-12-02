@@ -13,6 +13,9 @@ import org.eclipse.kura.KuraException;
 import org.eclipse.kura.KuraErrorCode;
 import org.eclipse.kura.configuration.*;
 import org.eclipse.kura.configuration.ConfigurationRevisionService.*;
+import org.eclipse.kura.core.configuration.metatype.Tad;
+import org.eclipse.kura.core.configuration.metatype.Tocd;
+import org.eclipse.kura.core.configuration.metatype.Tscalar;
 import org.junit.jupiter.api.Test;
 import org.osgi.service.cm.Configuration;
 import org.osgi.service.cm.ConfigurationAdmin;
@@ -66,11 +69,60 @@ class ConfigurationPlanAdmissionTest {
         Map<String,String> baseline() throws KuraException {
             return Map.of(FIRST,readRevision(FIRST).revision(),SECOND,readRevision(SECOND).revision());
         }
+        void declareFactoryAttribute(String name, Tscalar type, int cardinality) throws KuraException {
+            var definition = new Tocd();
+            definition.setId(FACTORY);
+            var attribute = new Tad();
+            attribute.setId(name);
+            attribute.setType(type);
+            attribute.setCardinality(cardinality);
+            definition.addAD(attribute);
+            registerComponentOCD(FACTORY, definition, true, null);
+        }
     }
     static ComponentConfiguration update(String pid,String value) {
         return new ComponentConfigurationImpl(pid,null,Map.of("name",value));
     }
     static Creation creation(String pid) { return new Creation(FACTORY,pid,Map.of("name","created")); }
+
+    @Test
+    void staticFactoryTypeMismatchRejectsTheEntirePlanBeforeDispatch() throws Exception {
+        var service = new Fixture();
+        service.declareFactoryAttribute("persistence", Tscalar.STRING, 0);
+        var before = service.baseline();
+        var invalid = new Creation(FACTORY, FIRST, Map.of("persistence", false));
+
+        var rejected = assertThrows(Rejected.class, () -> service.applyConfigurationPlanIfUnchanged(
+                List.of(update(SECOND, "changed")), List.of(invalid), Set.of(FIRST), before));
+
+        assertEquals(Reason.INVALID_ARGUMENT, rejected.getReason());
+        assertEquals(before, service.baseline());
+        assertTrue(service.dispatched.isEmpty());
+        assertEquals(0, service.snapshots);
+
+        var valid = new Creation(FACTORY, FIRST, Map.of("persistence", "memory", "dynamic", false));
+        service.applyConfigurationPlanIfUnchanged(List.of(), List.of(valid), Set.of(FIRST), before);
+        assertEquals(List.of("delete:" + FIRST, "create:" + FIRST), service.dispatched);
+        assertEquals("memory", service.values.get(FIRST).get("persistence"));
+        assertEquals(false, service.values.get(FIRST).get("dynamic"));
+    }
+
+    @Test
+    void staticFactoryArrayChecksCardinalityAndTheTypeOfAnEmptyArray() throws Exception {
+        var service = new Fixture();
+        service.declareFactoryAttribute("ports", Tscalar.INTEGER, 2);
+        for (Object invalid : List.of(new String[0], new int[] { 1, 2, 3 }, List.of(1), new Object[] { 1 })) {
+            var creation = new Creation(FACTORY, NEW, Map.of("ports", invalid));
+            assertEquals(Reason.INVALID_ARGUMENT, assertThrows(Rejected.class,
+                    () -> service.applyConfigurationPlanIfUnchanged(List.of(), List.of(creation), Set.of(), Map.of()))
+                            .getReason());
+        }
+        assertTrue(service.dispatched.isEmpty());
+
+        var empty = new Creation(FACTORY, NEW, Map.of("ports", new int[0]));
+        service.applyConfigurationPlanIfUnchanged(List.of(), List.of(empty), Set.of(), Map.of());
+        assertArrayEquals(new int[0], (int[]) service.values.get(NEW).get("ports"));
+    }
 
     @Test void staleGuardPreventsDeletionAndCreationBeforeAnyDispatch() throws Exception {
         var service=new Fixture();var before=service.baseline();service.values.get(SECOND).put("name","remote");

@@ -863,6 +863,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     }
                 }
             }
+            for (ConfigurationRevisionService.Creation creation : copiedCreations) {
+                validateStaticFactoryTypes(creation);
+            }
             Set<String> admitted = new HashSet<>(guards.keySet()); admitted.addAll(created);
             for (String pid : admitted) { this.revisionAdmissions.merge(pid, 1L, Long::sum); }
             try (var dispatch = beginDispatch("plan", admitted)) {
@@ -924,6 +927,30 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 catch (KuraException receiptFailure) { failure.addSuppressed(receiptFailure); }
                 throw failure;
             }
+        }
+    }
+
+    private void validateStaticFactoryTypes(ConfigurationRevisionService.Creation creation) throws Rejected {
+        Tocd definition = this.ocds.get(creation.factoryPid());
+        if (definition == null || definition instanceof ProviderDefinition) {
+            return;
+        }
+        Map<String, Object> properties = creation.properties();
+        for (AD attribute : ConfigurationRevision.attributes(definition).values()) {
+            Object value = properties.get(attribute.getId());
+            // Optional or omitted values still follow the ordinary factory/default handling.
+            if (value != null && (!ConfigurationRevision.accepts(attribute, value)
+                    || value.getClass().isArray() && !matchesArrayType(attribute, value))) {
+                throw new Rejected(Reason.INVALID_ARGUMENT);
+            }
+        }
+    }
+
+    private boolean matchesArrayType(AD attribute, Object value) {
+        try {
+            return scalarForClass(value.getClass().getComponentType()) == attribute.getType();
+        } catch (IllegalArgumentException unsupportedClass) {
+            return false;
         }
     }
 
