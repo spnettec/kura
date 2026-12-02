@@ -180,8 +180,11 @@ class Handback(SnapshotPublication):
     def xml_source(self, path, plan, mode, sha):
         if mode == 'plain':
             if path.name == launch.SNAPSHOT and path.parent.name == self.restore:
-                return launch.read(path, 0, self.core.pw_gid, 0o440, launch.MAX_SNAPSHOT)
-            return launch.read(path, self.core.pw_uid, self.core.pw_gid, 0o600, launch.MAX_SNAPSHOT)
+                data = launch.read(path, 0, self.core.pw_gid, 0o440, launch.MAX_SNAPSHOT)
+            else:
+                data = launch.read(path, self.core.pw_uid, self.core.pw_gid, 0o600, launch.MAX_SNAPSHOT)
+            require(launch.digest(data) == sha, 'CONFLICT')
+            return data
         return self.convert(path, plan | {'mode':mode,'snapshotSha256':sha}, 'plain')
 
     def observation(self, intent, ready, receipt):
@@ -297,6 +300,7 @@ class Handback(SnapshotPublication):
                         and self.latest() < int(intent['snapshotId']), 'CONFLICT')
                 rename_no_replace(pending.name, target.name, directory_fd=fd)
             os.fsync(fd)
+            require(self.source(lock, token) == proof, 'NM_HANDBACK_SOURCE_CHANGED')
             require(self.fingerprint(target, intent) == ready['file'] and self.latest() == int(intent['snapshotId'])
                     and self.directory_identity() == directory and self.catalog(target) == catalog, 'CONFLICT')
             result = ready | {'state':'NM_HANDBACK_PUBLISHED'}
