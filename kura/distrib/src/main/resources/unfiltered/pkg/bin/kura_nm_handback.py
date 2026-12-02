@@ -276,8 +276,13 @@ class Handback(SnapshotPublication):
                 require(launch.snapshot_number(number) > self.latest(), 'SNAPSHOT_CLOCK_BEHIND')
                 pending, target = self.paths(self.restore, number)
                 require(not os.path.lexists(pending) and not os.path.lexists(target), 'CONFLICT')
-                payload = (self.convert(path / launch.SNAPSHOT, plan, policy) if policy != plan['mode'] else
-                           launch.read(path / launch.SNAPSHOT, 0, self.core.pw_gid, 0o440, launch.MAX_SNAPSHOT))
+                staged = path / launch.SNAPSHOT
+                if policy == plan['mode']:
+                    payload = launch.read(staged, 0, self.core.pw_gid, 0o440, launch.MAX_SNAPSHOT)
+                    require(len(payload) == plan['size'] and launch.digest(payload) == plan['snapshotSha256'],
+                            'NM_HANDBACK_CANDIDATE_CHANGED')
+                else:
+                    payload = self.convert(staged, plan, policy)
                 require(self.source(lock, token) == proof and self.catalog() == catalog, 'CONFLICT')
                 intent = dict(schema=1,systemRoot=plan['root'],restoreId=self.restore,operationId=self.parent,
                               matrixId=self.matrix, state='NM_HANDBACK_INTENT', review=review, approvalSha256=expected,
