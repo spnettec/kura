@@ -99,9 +99,10 @@ RECOVERY_DELEGATION_ASSETS = RECOVERY_LAUNCH_ASSETS | {'bin/kura_native_recovery
 RECOVERY_MAIN_COMMAND_ASSETS = RECOVERY_DELEGATION_ASSETS | {'bin/kura_recovery_main_command.py'}
 NATIVE_MAIN_ASSETS = RECOVERY_MAIN_COMMAND_ASSETS | {'bin/kura_native_recovery_main.py'}
 SNAPSHOT_PUBLICATION_ASSETS = NATIVE_MAIN_ASSETS | {'bin/kura_snapshot_publication.py'}
+NM_HANDBACK_ASSETS = SNAPSHOT_PUBLICATION_ASSETS | {'bin/kura_nm_handback.py'}
 JOURNAL_ASSETS = (JOURNAL_V1_ASSETS, ASSETS, NATIVE_VALIDATION_ASSETS, SNAPSHOT_INVENTORY_ASSETS,
                   RECOVERY_INPUT_ASSETS, RECOVERY_LAUNCH_ASSETS, RECOVERY_DELEGATION_ASSETS,
-                  RECOVERY_MAIN_COMMAND_ASSETS, NATIVE_MAIN_ASSETS, SNAPSHOT_PUBLICATION_ASSETS)
+                  RECOVERY_MAIN_COMMAND_ASSETS, NATIVE_MAIN_ASSETS, SNAPSHOT_PUBLICATION_ASSETS, NM_HANDBACK_ASSETS)
 
 
 class Refused(RuntimeError):
@@ -1788,7 +1789,7 @@ class Lifecycle:
         delegation_profiles = {(files, frozenset(RECOVERY_DELEGATION_UNITS))
                                for files in (RECOVERY_DELEGATION_ASSETS, RECOVERY_MAIN_COMMAND_ASSETS)}
         recognized = (recovery_profiles | inventory_profiles | delegation_profiles
-                      | {(files, frozenset(NATIVE_MAIN_UNITS)) for files in (NATIVE_MAIN_ASSETS, SNAPSHOT_PUBLICATION_ASSETS)}
+                      | {(files, frozenset(NATIVE_MAIN_UNITS)) for files in (NATIVE_MAIN_ASSETS, SNAPSHOT_PUBLICATION_ASSETS, NM_HANDBACK_ASSETS)}
                       | {(NATIVE_VALIDATION_ASSETS, frozenset(NATIVE_VALIDATION_UNITS))}) if modern else (
             recovery_profiles | {(LEGACY_ASSETS, frozenset(LEGACY_UNITS)), (COLD_V1_ASSETS, recovery_units)})
         require(profile in recognized and (not modern or isinstance(manifest['generation'], dict)),
