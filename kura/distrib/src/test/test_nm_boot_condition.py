@@ -41,7 +41,11 @@ class NativeBootConditionTests(unittest.TestCase):
         with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'actor')) as run:
             with self.assertRaises(subprocess.CalledProcessError):
                 gate.condition(self.root)
-        self.assertEqual(run.call_args.args, ([actor, 'native-nm-firewall-boot', 'check-core'],))
+        self.assertEqual(run.call_args.args, ([
+            '/usr/bin/setpriv', '--regid=kura-management', '--clear-groups', '--bounding-set=-all',
+            '--inh-caps=-all', '--ambient-caps=-all', '--no-new-privs',
+            actor, 'native-nm-firewall-boot', 'check-core',
+        ],))
         self.assertTrue(run.call_args.kwargs['check'])
         actor.chmod(0o777)
         with patch.object(subprocess, 'run') as run, self.assertRaises(ValueError):

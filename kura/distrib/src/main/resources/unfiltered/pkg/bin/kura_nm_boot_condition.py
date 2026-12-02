@@ -29,7 +29,11 @@ def condition(root):
     info = actor.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o7022:
         raise ValueError('Unpaired installed native NM boot actor')
-    subprocess.run([actor, 'native-nm-firewall-boot', 'check-core'],
+    # Only a commissioned gateway needs the group installed by Agent. The
+    # actual evidence reader runs with that fixed GID and an empty capability set.
+    subprocess.run(['/usr/bin/setpriv', '--regid=kura-management', '--clear-groups',
+                    '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all',
+                    '--no-new-privs', actor, 'native-nm-firewall-boot', 'check-core'],
                    check=True, timeout=30, env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'},
                    stdin=subprocess.DEVNULL)
 

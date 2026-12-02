@@ -180,7 +180,7 @@ def managed_unit(raw):
     helpers = set()
     recovery_launch = "bin/kura_recovery_launch.py"
     nm_boot = "bin/kura_nm_boot_condition.py"
-    nm_condition = ("+/usr/bin/setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
+    nm_condition = ("+/usr/bin/setpriv --bounding-set=-all,+setgid,+setpcap --inh-caps=-all --ambient-caps=-all "
                     "--no-new-privs /usr/bin/python3 -I -B /opt/eclipse/kura/" + nm_boot)
     recovery_condition = "/usr/bin/python3 -I -B /opt/eclipse/kura/" + recovery_launch + " condition"
     conditions = values.get(("[Service]", "ExecCondition"), [])
