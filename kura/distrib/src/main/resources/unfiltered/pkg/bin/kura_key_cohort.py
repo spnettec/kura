@@ -179,10 +179,18 @@ def managed_unit(raw):
     require('/run/kura-key-service' in ' '.join(values.get(('[Service]', 'ReadOnlyPaths'), [])).split())
     helpers = set()
     recovery_launch = "bin/kura_recovery_launch.py"
+    nm_boot = "bin/kura_nm_boot_condition.py"
+    nm_condition = ("+/usr/bin/setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all "
+                    "--no-new-privs /usr/bin/python3 -I -B /opt/eclipse/kura/" + nm_boot)
+    recovery_condition = "/usr/bin/python3 -I -B /opt/eclipse/kura/" + recovery_launch + " condition"
     conditions = values.get(("[Service]", "ExecCondition"), [])
     if conditions:
-        require(conditions == ["/usr/bin/python3 -I -B /opt/eclipse/kura/" + recovery_launch + " condition"])
+        require(conditions in ([recovery_condition], [nm_condition, recovery_condition]))
         helpers.add(recovery_launch)
+        if conditions[0] == nm_condition:
+            require("kura-management-nm-firewall-boot.service" in
+                    " ".join(values.get(("[Unit]", "After"), [])).split())
+            helpers.add(nm_boot)
     privileged = [line for line in starts if line.startswith("+")]
     if privileged:
         prefix = "+/usr/bin/setpriv --bounding-set=-all,+chown"

@@ -110,6 +110,7 @@ class WatchdogMaintenanceTest(unittest.TestCase):
             cohort.WATCHDOG_MAINTENANCE,
             "bin/kura_modem_cohort.py",
             "bin/kura_recovery_launch.py",
+            "bin/kura_nm_boot_condition.py",
         })
         with self.assertRaises(cohort.Refused):
             cohort.managed_unit(unit.replace(b"kura_watchdog_maintenance.py pulse",

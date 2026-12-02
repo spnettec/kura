@@ -10,6 +10,7 @@ Requires=kura-command-executor.socket
 After=NetworkManager.service ModemManager.service dbus.service kura-key-service.socket
 After=kura-clock-broker.socket kura-clock-broker.service
 After=kura-command-executor.socket
+After=kura-management-nm-firewall-boot.service
 After=kura-journal-export.socket kura-ownership-markers.socket kura-firewall-tables.socket kura-firewall-publish.socket kura-modem-driver.socket kura-bind-service.socket kura-dhcp-service.socket kura-modem-reset.socket kura-icmp-probe.socket
 
 [Service]
@@ -23,6 +24,7 @@ UMask=0077
 Type=forking
 # Only the JVM may send watchdog notifications. The watchdog is enabled by Kura configuration.
 NotifyAccess=main
+ExecCondition=+/usr/bin/setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs /usr/bin/python3 -I -B INSTALL_DIR/kura/bin/kura_nm_boot_condition.py
 ExecCondition=/usr/bin/python3 -I -B INSTALL_DIR/kura/bin/kura_recovery_launch.py condition
 ExecStartPre=/usr/bin/python3 -I INSTALL_DIR/kura/bin/kura_key_store.py check-loaded-managed
 ExecStartPre=/usr/bin/python3 -I INSTALL_DIR/kura/bin/kura_su_pam.py check-installed
