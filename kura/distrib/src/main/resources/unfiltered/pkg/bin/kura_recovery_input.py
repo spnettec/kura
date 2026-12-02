@@ -319,6 +319,9 @@ def private_file(path, flags):
 def command(manager, lifecycle, arguments):
     require(os.geteuid() == 0 and arguments, 'FORBIDDEN')
     recovery = RecoveryInput(manager, lifecycle)
+    if arguments[0] == 'nm-handback' and len(arguments) >= 2:
+        from kura_nm_handback import command as handback
+        return handback(recovery, arguments[1], arguments[2:])
     if arguments[0] == 'delegate':
         from kura_native_recovery_input import administrative_grant
         return administrative_grant(recovery, arguments[1:])
