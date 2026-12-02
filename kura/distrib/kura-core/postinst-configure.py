@@ -619,6 +619,89 @@ class Configure:
         require(self.api.published_cohort_matches(publication['cohortSha256'], policy.generation_assets()),
                 'Restored launchers differ from the published generation')
 
+    def restore_framework_fences(self, original, copy, secret):
+        # Run after setup and data restoration, while the original maintenance
+        # fence still stops Main. A retry at READY skips those earlier writes.
+        if not os.path.lexists(copy / '.capture.json') and not os.path.lexists(copy / '.old-home'):
+            return
+        capture, tag = self.upgrade_capture(original, copy, secret)
+        retained = capture.get('frameworkFences')
+        parked = copy / '.old-home'
+        if not retained:
+            self.api.require(not self.api.framework_fence_binding(self.policy, parked / 'framework'),
+                             'Original framework fences have no paired upgrade capture')
+            return
+        require = self.api.require
+        self.paired_home()
+        self.policy.directory(parked)
+        require(self.package_identity(parked) == {k: capture['source'][k] for k in ('device', 'inode')},
+                'Original framework home changed')
+        source, live = parked / 'framework', self.physical / 'framework'
+        for path in (source, live):
+            self.policy.directory(path)
+        parent = {k: retained[k] for k in ('device', 'inode')}
+        exchanged = self.package_identity(live) == parent
+        original_dir, factory = (live, source) if exchanged else (source, live)
+        require(self.api.framework_fence_binding(self.policy, original_dir) == retained
+                and self.api.framework_fence_binding(self.policy, factory) is None,
+                'Original framework fences changed')
+        backup = copy / '.framework-prior'
+        intent = copy / '.framework-handoff.json'
+        markers = set(retained['markers'])
+
+        def entries(path):
+            return {p.name: self.package_identity(p) for p in path.iterdir() if p.name not in markers}
+
+        if not os.path.lexists(backup):
+            require(not os.path.lexists(intent) and not exchanged, 'Original framework backup is missing')
+            backup.mkdir(mode=0o700)
+            self.policy.sync(copy)
+        self.policy.directory(backup, private=True)
+        context = dict(captureTag=tag, factory=self.package_identity(factory), backup=self.package_identity(backup))
+        if os.path.lexists(intent):
+            raw = self.policy.read(intent, limit=1 << 20)
+            plan = self.api.decode(raw)['recovery']
+            require(raw == self.body(original, 'framework-handoff', plan, secret)
+                    and plan['context'] == context, 'Original framework handoff changed')
+        else:
+            require(not exchanged and not any(backup.iterdir()), 'Framework handoff destinations are occupied')
+            plan = dict(context=context, prior=entries(original_dir), incoming=entries(factory))
+            raw = self.body(original, 'framework-handoff', plan, secret)
+            require(len(raw) <= 1 << 20, 'Framework handoff inventory exceeds the receipt size')
+            with tempfile.TemporaryDirectory(dir=copy) as temp:
+                tmp = Path(temp) / 'intent'
+                self.policy.create(tmp, raw)
+                publish_sibling(tmp, intent)
+            self.policy.sync(copy)
+
+        def move(source, destination, expected):
+            if os.path.lexists(destination):
+                require(self.package_identity(destination) == expected, 'Framework handoff destination changed')
+            else:
+                require(self.package_identity(source) == expected, 'Framework handoff source changed')
+                publish_sibling(source, destination)
+
+        if not exchanged:
+            # Preserve the fence entries in place, including their ctime. Other
+            # old entries stay private. Only the fully configured successor
+            # entries become visible beside the original fences.
+            for name, identity in plan['prior'].items():
+                move(original_dir / name, backup / name, identity)
+            self.policy.sync(original_dir)
+            self.policy.sync(backup)
+            for name, identity in plan['incoming'].items():
+                move(factory / name, original_dir / name, identity)
+            self.policy.sync(original_dir)
+            self.policy.sync(factory)
+        require(entries(original_dir) == plan['incoming'] and not any(factory.iterdir())
+                and {p.name: self.package_identity(p) for p in backup.iterdir()} == plan['prior'], 'Framework contents changed during handoff')
+        if not exchanged:
+            rename_package_entry(source, live, 2)  # RENAME_EXCHANGE
+        self.policy.sync(parked)
+        self.policy.sync(self.physical)
+        require(self.api.framework_fence_binding(self.policy, live) == retained,
+                'Original framework fences were not restored')
+
     def restore_package_history(self, original, mode, secret):
         if mode not in self.copies:
             return 'COPY'
@@ -931,7 +1014,20 @@ class Configure:
                     'Invalid configure data receipt')
             existing = self.source()
             require(existing == recovery or existing['mode'] == 'install', 'Refusing a different configure recovery copy')
-            if action == 'retire-copy' and existing['mode'] != 'install':
+            if action == 'retire-copy' and mode == 'upgrade':
+                path = self.copies[mode]
+                retired = path.with_name('.kura-preserve.retired.' + original)
+                if existing == recovery:
+                    self.restore_framework_fences(original, path, secret)
+                    publish_sibling(path, retired)
+                    policy.sync(path.parent)
+                if os.path.lexists(retired):
+                    policy.directory(retired, private=True)
+                    require(self.package_identity(retired) == {k: recovery[k] for k in ('device', 'inode')},
+                            'Retired upgrade copy was replaced')
+                    shutil.rmtree(retired)
+                    policy.sync(path.parent)
+            elif action == 'retire-copy' and existing['mode'] != 'install':
                 path = self.copies[mode]
                 if mode == 'reinstall':
                     self.retire_removed_trees(original, path, secret)

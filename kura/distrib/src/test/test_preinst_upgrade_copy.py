@@ -43,6 +43,73 @@ class UpgradeCopyTest(unittest.TestCase):
                                         files={'install/payload': (len(payload), hashlib.sha256(payload).hexdigest())},
                                         controls=controls))
 
+    def framework_fixture(self):
+        home = self.fixture.physical
+        frame = home / 'framework'
+        for name in fixtures.lifecycle.FRAMEWORK_FENCES:
+            self.fixture.write(frame / name, b'owner')
+        self.fixture.write(frame / 'config.ini', b'old config')
+        self.fixture.write(frame / 'obsolete', b'old')
+        binding = fixtures.lifecycle.framework_fence_binding(self.policy, frame)
+        stage = self.copy.prepare()
+        for name in ('kura_encryption_key', 'provisioned.json'):
+            self.fixture.write(stage / 'encryption' / name,
+                               (self.policy.path('/etc/kura/credentials') / name).read_bytes())
+        with patch.object(upgrade.os, 'sync'):
+            self.copy.publish(stage)
+        with patch.object(self.policy, 'command', return_value='ActiveState=inactive\nMainPID=0\nControlPID=0\n'):
+            self.copy.arrange_source(restore=False)
+        self.fixture.write(frame / 'config.ini', b'new config')
+        self.fixture.write(frame / 'new', b'successor only')
+        logical = self.copy.base / 'kura'
+        if not logical.is_symlink():
+            logical.symlink_to(home.name)
+        module = postinst_tests.configure
+        config = module.Configure(fixtures.lifecycle, self.policy, home, '6.0.0-2', '1' * 64, '2' * 64)
+        secret = self.policy.read(self.policy.state / 'journal.key', limit=32)
+        return frame, binding, lambda: config.restore_framework_fences(self.fence['id'], self.copy.destination, secret)
+
+    def verify_framework_interrupt(self, boundary):
+        frame, binding, restore = self.framework_fixture()
+        module = postinst_tests.configure
+        rename = module.rename_package_entry
+        def interrupt(src, dst, flags):
+            rename(src, dst, flags)
+            if boundary(src, dst, flags):
+                raise InterruptedError('after framework rename')
+        with patch.object(module, 'rename_package_entry', side_effect=interrupt):
+            with self.assertRaises(InterruptedError):
+                restore()
+        restore()
+        restore()
+        self.assertEqual(binding, fixtures.lifecycle.framework_fence_binding(self.policy, frame))
+        self.assertEqual(b'new config', (frame / 'config.ini').read_bytes())
+        self.assertTrue((frame / 'new').is_file())
+        self.assertFalse((frame / 'obsolete').exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
+    def test_framework_resume_while_parking_old_entries(self):
+        self.verify_framework_interrupt(lambda src, dst, flags: dst.parent.name == '.framework-prior')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
+    def test_framework_resume_while_installing_successor_entries(self):
+        self.verify_framework_interrupt(lambda src, dst, flags: dst.parent.parent.name == '.old-home')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
+    def test_framework_resume_after_directory_exchange(self):
+        self.verify_framework_interrupt(lambda src, dst, flags: flags == 2)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
+    def test_framework_rejects_same_bytes_on_replacement_inode(self):
+        frame, _, restore = self.framework_fixture()
+        marker = self.copy.destination / '.old-home/framework/network-owner-agent'
+        marker.rename(marker.with_suffix('.original'))
+        self.fixture.write(marker, b'owner')
+        with self.assertRaisesRegex(fixtures.lifecycle.Refused, 'Original framework fences changed'):
+            restore()
+        self.assertFalse((frame / 'network-owner-agent').exists())
+        self.assertFalse((self.copy.destination / '.framework-handoff.json').exists())
+
     @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
     def test_completed_job_keeps_original_directory_after_interrupted_exchange(self):
         home = self.fixture.physical

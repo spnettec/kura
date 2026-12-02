@@ -640,9 +640,19 @@ class ConfigureTest(unittest.TestCase):
         self.assertFalse((self.stage / 'ready.json').exists())
         self.assertEqual(('PREPARED', 'upgrade'), self.controller().apply('resume'))
         self.assertEqual(('READY', 'upgrade'), self.configure.apply('ready'))
-        self.configure.apply('retire-copy')
+        with patch.object(configure.shutil, 'rmtree', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.configure.apply('retire-copy')
         self.assertFalse(copy.exists())
+        retired = copy.with_name('.kura-preserve.retired.' + self.fence['id'])
+        self.assertEqual(b'original', (retired / 'snapshot.xml').read_bytes())
+        retired.rename(original)
+        retired.mkdir(mode=0o700)
+        with self.assertRaisesRegex(lifecycle.Refused, 'copy was replaced'):
+            self.configure.apply('retire-copy')
+        retired.rmdir()
+        original.rename(retired)
         self.assertEqual(('READY', 'upgrade'), self.configure.apply('retire-copy'))
+        self.assertFalse(retired.exists())
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux package uses atomic no-replace rename')
     def test_sibling_resume_ignores_partial_staging_and_preserves_an_unpacked_sibling(self):

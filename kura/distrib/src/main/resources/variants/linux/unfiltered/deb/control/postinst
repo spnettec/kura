@@ -250,12 +250,30 @@ if len(sys.argv) > 1 and os.environ.get('_YOFC_CORE_BOOT_GUARD_CHILD') != '1':
         if not stat.S_ISDIR(m.st_mode) or m.st_uid != os.geteuid() or stat.S_IMODE(m.st_mode) & 0o022:
             raise RuntimeError('Unsafe registered agent state directory')
         paths.append(root.parent / 'system-change.lock')
+    # Native NM uses a separate Root when Agent runs without privileges.
+    # Serialize Core replacement with its writer while the original framework
+    # is live or parked. Never create the native coordinator's lock for it.
+    native = Path('/var/lib/kura-management-nm-writer/system-change.lock')
+    framework_dirs = [Path('/opt/eclipse/kura/framework'), Path('/opt/eclipse/.kura-preserve/.old-home/framework')]
+    fenced = any(os.path.lexists(directory / marker) for directory in framework_dirs
+                 for marker in ('network-owner-agent', 'firewall-owner-agent'))
+    native_added = fenced and os.path.lexists(native) and native not in paths
+    if native_added:
+        directory = native.parent.lstat()
+        if not stat.S_ISDIR(directory.st_mode) or directory.st_uid != os.geteuid() or directory.st_mode & 0o022:
+            raise RuntimeError('Unsafe native NetworkManager writer directory')
+        paths.append(native)
     for path in paths:
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        flags = os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+        fd = os.open(path, flags if native_added and path == native else flags | os.O_CREAT, 0o600)
         m = os.fstat(fd)
         if not stat.S_ISREG(m.st_mode) or m.st_uid != os.geteuid() or stat.S_IMODE(m.st_mode) & 0o077:
             raise RuntimeError('Unsafe Core boot maintenance lock')
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if path == native:
+            current = path.lstat()
+            if m.st_nlink != 1 or (current.st_dev, current.st_ino) != (m.st_dev, m.st_ino):
+                raise RuntimeError('Original native NetworkManager writer lock changed')
         locks.append(fd)
 guard_system_control(root.parent / 'system-control')
 guard_cancelled_handoff(root.parent / 'recovery')

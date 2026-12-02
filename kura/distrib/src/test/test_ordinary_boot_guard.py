@@ -220,13 +220,19 @@ class OrdinaryBootGuardTests(unittest.TestCase):
         self.journal.rename(self.journal.with_suffix('.retained'))
         self.assertNotEqual(self.run_guard().returncode, 0)
 
-    def test_maintainer_supervisor_holds_both_locks_and_children_cannot_extend_them(self):
+    def test_maintainer_supervisor_holds_native_and_ordinary_locks_and_children_cannot_extend_them(self):
         source = (BASE / 'preinst').read_text()
         start = source.index('# YOFC ORDINARY BOOT INSTALL GUARD V1')
         end = source.index('# END YOFC ORDINARY BOOT INSTALL GUARD V1') + len('# END YOFC ORDINARY BOOT INSTALL GUARD V1')
         header = source[start:end]
         header = header.replace("Path('/etc/kura/ordinary-boot-policy.json')", 'Path(' + repr(str(self.root / 'core-policy.json')) + ')')
         header = header.replace("Path('/var/lib/kura-management-agent/ordinary-boot')", 'Path(' + repr(str(self.policy)) + ')')
+        native = self.root / 'writer/system-change.lock'
+        self.put(native, {})
+        frame = self.root / 'parked/framework'
+        self.put(frame / 'network-owner-agent', {})
+        header = header.replace('/var/lib/kura-management-nm-writer/system-change.lock', str(native))
+        header = header.replace('/opt/eclipse/.kura-preserve/.old-home/framework', str(frame))
         lock = self.root / 'core.lock'
         header = header.replace("Path('/run/lock/kura-ordinary-boot.lock')", 'Path(' + repr(str(lock)) + ')')
         counter = self.root / 'counter'
@@ -236,7 +242,7 @@ python3 - <<'STUB'
 from pathlib import Path
 import fcntl, subprocess
 root = Path(ROOT)
-for name in ['core.lock', 'system-change.lock']:
+for name in ['core.lock', 'system-change.lock', 'writer/system-change.lock']:
     with (root / name).open('r+') as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -262,7 +268,7 @@ STUB
             with suppress(ProcessLookupError):
                 os.kill(pid, signal.SIGTERM)
         self.addCleanup(stop_child)
-        for name in ['core.lock', 'system-change.lock']:
+        for name in ['core.lock', 'system-change.lock', 'writer/system-change.lock']:
             with (self.root / name).open('r+') as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
 

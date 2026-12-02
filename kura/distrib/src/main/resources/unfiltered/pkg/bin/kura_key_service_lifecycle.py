@@ -155,6 +155,29 @@ def is_digest(value):
     return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
+FRAMEWORK_FENCES = ('network-owner-agent', 'firewall-owner-agent')
+
+
+def framework_fence_binding(policy, framework):
+    markers = {}
+    for name in FRAMEWORK_FENCES:
+        path = framework / name
+        if not os.path.lexists(path):
+            continue
+        before = path.lstat()
+        raw = policy.read(path, limit=16384, private=False)
+        after = path.lstat()
+        require((before.st_dev, before.st_ino, before.st_ctime_ns) ==
+                (after.st_dev, after.st_ino, after.st_ctime_ns), 'Original framework fence changed')
+        markers[name] = dict(device=after.st_dev, inode=after.st_ino, ctimeNs=after.st_ctime_ns,
+                             sha256=hashlib.sha256(raw).hexdigest())
+    if markers:
+        policy.directory(framework)
+        info = framework.lstat()
+        return dict(device=info.st_dev, inode=info.st_ino, markers=markers)
+    return None
+
+
 def generation_cohort_reference(manifest_sha256, launchers):
     return dict(schema=1, purpose='yofc-kura-key-generation-package-v1',
                 manifestSha256=manifest_sha256, launcherSha256s=launchers)
