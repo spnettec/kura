@@ -60,13 +60,17 @@ import org.eclipse.kura.core.configuration.metatype.Tocd;
 import org.eclipse.kura.driver.Driver;
 import org.eclipse.kura.driver.PreparedRead;
 import org.eclipse.kura.internal.asset.provider.BaseAssetConfiguration;
-import org.eclipse.kura.internal.asset.provider.DriverTrackerCustomizer;
 import org.eclipse.kura.internal.asset.provider.helper.ChannelRecordHelper;
 import org.eclipse.kura.type.DataType;
 import org.eclipse.kura.type.TypedValue;
 import org.eclipse.kura.type.TypedValues;
+import org.eclipse.kura.util.osgi.FilterUtil;
+import org.eclipse.kura.util.osgi.SingleServiceTracker;
+import org.osgi.framework.BundleContext;
+import org.osgi.framework.Filter;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.service.component.ComponentContext;
-import org.osgi.util.tracker.ServiceTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -153,7 +157,7 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
 
     private ComponentContext context;
 
-    private ServiceTracker<Driver, Driver> driverServiceTracker;
+    private SingleServiceTracker<Driver> driverServiceTracker;
 
     private BaseAssetExecutor executor;
 
@@ -230,8 +234,21 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
             this.driverServiceTracker.close();
             this.driverServiceTracker = null;
         }
-        this.driverServiceTracker = new ServiceTracker<>(this.context.getBundleContext(), Driver.class.getName(),
-                new DriverTrackerCustomizer(this.context.getBundleContext(), this, driverId));
+        final BundleContext bundleContext = this.context.getBundleContext();
+        final Filter filter;
+        try {
+            filter = FrameworkUtil.createFilter(
+                    FilterUtil.simpleFilter(Driver.class, ConfigurationService.KURA_SERVICE_PID, driverId));
+        } catch (InvalidSyntaxException e) {
+            throw new IllegalArgumentException("Invalid Driver service filter", e);
+        }
+        this.driverServiceTracker = new SingleServiceTracker<>(bundleContext, filter, driver -> {
+            if (driver == null) {
+                unsetDriver();
+            } else {
+                setDriver(driver);
+            }
+        });
         this.driverServiceTracker.open();
 
         logger.debug("Attaching driver instance...Done");
@@ -249,9 +266,7 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
         final DriverState oldState = this.driverState.getAndSet(newState);
 
         this.executor.runConfig(() -> {
-            if (oldState != null) {
-                oldState.shutdown();
-            }
+            releaseDriverState(oldState);
             this.config.complete(getOCD(), this.context, getAssetChannelDescriptor(), newState.getDriver());
             final List<ChannelRecord> readRecords = this.config.getAllReadRecords();
             if (!readRecords.isEmpty()) {
@@ -270,13 +285,17 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
         final DriverState oldState = this.driverState.getAndSet(null);
 
         if (oldState != null) {
-            this.executor.runConfig(() -> {
-                final PreparedRead preparedRead = oldState.getPreparedRead();
-                if (preparedRead != null) {
-                    onPreparedReadReleased(preparedRead);
-                }
-                oldState.shutdown();
-            });
+            this.executor.runConfig(() -> releaseDriverState(oldState));
+        }
+    }
+
+    private void releaseDriverState(final DriverState state) {
+        if (state != null) {
+            final PreparedRead preparedRead = state.getPreparedRead();
+            if (preparedRead != null) {
+                onPreparedReadReleased(preparedRead);
+            }
+            state.shutdown();
         }
     }
 

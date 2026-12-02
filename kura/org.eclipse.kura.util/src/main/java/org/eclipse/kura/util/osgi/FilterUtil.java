@@ -105,6 +105,7 @@ public final class FilterUtil {
             final char c = value.charAt(i);
 
             switch (c) {
+            case '\\': //$FALL-THROUGH$
             case '*': //$FALL-THROUGH$
             case '(': //$FALL-THROUGH$
             case ')': //$FALL-THROUGH$

@@ -76,6 +76,25 @@ class SingleServiceTrackerLifecycleTest extends EquinoxTestBase {
         }
     }
 
+    @Test
+    void shouldPreferTheOlderRegistrationWhenRankingsBecomeEqual() {
+        Factory first = new Factory();
+        Factory second = new Factory();
+        ServiceRegistration<?> older = register(first, 1);
+        ServiceRegistration<?> newer = register(second, 2);
+        SingleServiceTracker<Runnable> tracker = new SingleServiceTracker<>(this.context, Runnable.class, service -> { });
+        try {
+            tracker.open();
+            assertSame(second.service, tracker.getService());
+            older.setProperties(new Hashtable<>(Map.of(Constants.SERVICE_RANKING, 2)));
+            assertSame(first.service, tracker.getService());
+        } finally {
+            tracker.close();
+            older.unregister();
+            newer.unregister();
+        }
+    }
+
     private ServiceRegistration<?> register(Factory factory, int ranking) {
         return this.context.registerService(Runnable.class.getName(), factory,
                 new Hashtable<>(Map.of(Constants.SERVICE_RANKING, ranking, "enabled", true)));

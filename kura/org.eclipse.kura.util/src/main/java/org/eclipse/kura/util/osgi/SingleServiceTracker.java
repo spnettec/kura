@@ -13,13 +13,13 @@
  *******************************************************************************/
 package org.eclipse.kura.util.osgi;
 
-import java.util.LinkedList;
-import java.util.ListIterator;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.Constants;
 import org.osgi.framework.Filter;
 import org.osgi.framework.ServiceReference;
 import org.osgi.util.tracker.ServiceTracker;
@@ -36,23 +36,6 @@ import org.slf4j.LoggerFactory;
 public class SingleServiceTracker<T> {
 
     private static final Logger logger = LoggerFactory.getLogger(SingleServiceTracker.class);
-
-    private static final class Entry<T> {
-
-        private int ranking;
-        private final ServiceReference<T> reference;
-        private final T service;
-
-        public Entry(final int ranking, ServiceReference<T> reference, final T service) {
-            this.ranking = ranking;
-            this.reference = reference;
-            this.service = service;
-        }
-
-        public boolean isBetterThan(final Entry<T> other) {
-            return this.ranking > other.ranking;
-        }
-    }
 
     private final ServiceTrackerCustomizer<T, T> customizer = new ServiceTrackerCustomizer<T, T>() {
 
@@ -76,8 +59,9 @@ public class SingleServiceTracker<T> {
     private final Consumer<T> consumer;
     private final ServiceTracker<T, T> tracker;
 
-    private final LinkedList<Entry<T>> entries = new LinkedList<>();
-    private Entry<T> currentEntry;
+    private final Map<ServiceReference<T>, T> services = new HashMap<>();
+    private volatile T currentService;
+    private boolean notifying;
 
     public SingleServiceTracker(final BundleContext context, final Class<T> clazz, final Consumer<T> consumer) {
         Objects.requireNonNull(context);
@@ -107,118 +91,52 @@ public class SingleServiceTracker<T> {
         this.tracker.close();
     }
 
-    private static int getRanking(ServiceReference<?> reference) {
-        Object ranking = reference.getProperty(Constants.SERVICE_RANKING);
-        if (ranking instanceof Number) {
-            return ((Number) ranking).intValue();
-        } else {
-            return 0;
-        }
-    }
-
-    private void insertEntry(final Entry<T> entry) {
-        if (this.entries.isEmpty()) {
-
-            this.entries.add(entry);
-
-        } else {
-
-            final ListIterator<Entry<T>> i = this.entries.listIterator();
-            while (i.hasNext()) {
-                if (entry.isBetterThan(i.next())) {
-                    i.previous();
-                    break;
-                }
-            }
-
-            i.add(entry);
-
-        }
-    }
-
-    private void updateEntry(final ServiceReference<T> reference) {
-        final ListIterator<Entry<T>> i = this.entries.listIterator();
-
-        while (i.hasNext()) {
-            final Entry<T> entry = i.next();
-
-            if (!entry.reference.equals(reference)) {
-                // not the entry we are looking for
-                continue;
-            }
-
-            final int ranking = getRanking(reference);
-            if (entry.ranking != ranking) {
-                i.remove();
-
-                // update ranking
-                entry.ranking = ranking;
-
-                // re-insert updated entry
-                insertEntry(entry);
-            }
-
-            // the reference is unique
-            break;
-        }
-    }
-
     protected T adding(final ServiceReference<T> reference) {
-
-        final int ranking = getRanking(reference);
         final T service = this.context.getService(reference);
-
-        final Entry<T> entry = new Entry<>(ranking, reference, service);
-
-        insertEntry(entry);
-
-        if (this.currentEntry == null || entry.isBetterThan(this.currentEntry)) {
-            setBestEntry(entry);
+        if (service != null) {
+            updateSelection(() -> this.services.put(reference, service));
         }
-
         return service;
     }
 
     protected void modified(final ServiceReference<T> reference, final T service) {
-
-        updateEntry(reference);
-
-        final Entry<T> bestEntry = this.entries.peekFirst();
-        if (this.currentEntry != bestEntry) {
-            // we have a different entry now
-            setBestEntry(bestEntry);
-        }
-
+        updateSelection(() -> this.services.replace(reference, service));
     }
 
     protected void removed(final ServiceReference<T> reference, final T service) {
-
-        if (!this.entries.removeIf(entry -> entry.reference.equals(reference))) {
-            return;
-        }
-
         try {
-            if (this.currentEntry == null || this.currentEntry.service != service) {
-                return;
-            }
-
-            // set next best entry
-            if (this.entries.isEmpty()) {
-                setBestEntry(null);
-            } else {
-                // the next best entry already is the first one in the list
-                setBestEntry(this.entries.peekFirst());
-            }
+            updateSelection(() -> this.services.remove(reference));
         } finally {
             this.context.ungetService(reference);
         }
     }
 
-    private void setBestEntry(final Entry<T> entry) {
-
-        this.currentEntry = entry;
-        notifyService(entry != null ? entry.service : null);
-
+    private void updateSelection(final Runnable update) {
+        T selected;
+        synchronized (this.services) {
+            update.run();
+            // ServiceReference orders by ranking and then by the oldest service ID.
+            selected = this.services.isEmpty() ? null : this.services.get(Collections.max(this.services.keySet()));
+            if (selected == this.currentService) {
+                return;
+            }
+            this.currentService = selected;
+            if (this.notifying) {
+                return;
+            }
+            this.notifying = true;
+        }
+        // Serialize notifications while allowing concurrent and reentrant registry events.
+        while (true) {
+            notifyService(selected);
+            synchronized (this.services) {
+                if (selected == this.currentService) {
+                    this.notifying = false;
+                    return;
+                }
+                selected = this.currentService;
+            }
+        }
     }
 
     protected void notifyService(final T service) {
@@ -233,8 +151,7 @@ public class SingleServiceTracker<T> {
 
     public T getService() {
 
-        final Entry<T> entry = this.currentEntry;
-        return entry != null ? entry.service : null;
+        return this.currentService;
 
     }
 
