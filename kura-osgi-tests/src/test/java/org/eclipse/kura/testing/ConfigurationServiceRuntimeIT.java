@@ -107,6 +107,11 @@ class ConfigurationServiceRuntimeIT {
         runScenario(IDENTIFIED_PLAN, runtime);
     }
 
+    @Test
+    void publishesSessionChangeOnlyForCommittedPlan(EquinoxRuntime runtime) throws Exception {
+        runScenario("recordedPlanSessionEvents", runtime);
+    }
+
     private void runScenario(String name, EquinoxRuntime runtime) throws Exception {
         assertThrows(ClassNotFoundException.class, () -> Class.forName(CONFIGURATION));
         List<Bundle> bundles = new ArrayList<>();

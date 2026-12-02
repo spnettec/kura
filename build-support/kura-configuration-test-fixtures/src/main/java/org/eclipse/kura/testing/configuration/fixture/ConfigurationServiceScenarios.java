@@ -594,6 +594,11 @@ public class ConfigurationServiceScenarios {
         thenNoExceptionOccurred();
     }
 
+    public void recordedPlanSessionEvents() throws Exception {
+        RecordedPlanEvents.check(this, (ConfigurationRevisionService) this.configurationService,
+                java.nio.file.Path.of(this.kuraSnapshotsDir));
+    }
+
     public String submitIdentifiedPlan() throws KuraException {
         var revisionService = (ConfigurationRevisionService) this.configurationService;
         var before = revisionService.readRevision(TEST_COMPONENT_PID);

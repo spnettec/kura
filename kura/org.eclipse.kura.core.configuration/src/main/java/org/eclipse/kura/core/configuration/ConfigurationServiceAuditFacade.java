@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.eclipse.kura.KuraException;
 import org.eclipse.kura.audit.AuditContext;
@@ -29,6 +30,47 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
     private static final String CONFIGURATION_SERVICE_FAILURE = "{} ConfigurationService - Failure - {}";
     private static final String CONFIGURATION_SERVICE_SUCCESS = "{} ConfigurationService - Success - {}";
     private static final Logger auditLogger = LoggerFactory.getLogger("AuditLogger");
+
+    // Named writes hold this facade's monitor. Other threads may still deliver their own snapshot events.
+    private volatile Thread recordedPlanThread;
+
+    @Override
+    public synchronized void applyConfigurationPlanIfUnchanged(String operationId, List<ComponentConfiguration> updates,
+            List<Creation> creations, Set<String> deletions, Map<String, String> revisions) throws KuraException {
+        auditRecordedPlan(operationId,
+                () -> super.applyConfigurationPlanIfUnchanged(operationId, updates, creations, deletions, revisions));
+    }
+
+    @Override
+    public synchronized void applyConfigurationPlanIfUnchanged(String operationId, List<ComponentConfiguration> updates,
+            List<Creation> creations, Set<String> deletions, Map<String, String> revisions, DeletionGuard guard)
+            throws KuraException {
+        auditRecordedPlan(operationId, () -> super.applyConfigurationPlanIfUnchanged(operationId, updates, creations,
+                deletions, revisions, guard));
+    }
+
+    private void auditRecordedPlan(String operationId, FallibleTask<KuraException> apply) throws KuraException {
+        try {
+            ConfigurationOperationStore.uuid(operationId);
+        } catch (Rejected invalid) {
+            auditLogger.warn(CONFIGURATION_SERVICE_FAILURE, AuditContext.currentOrInternal(), "Invalid configuration plan ID");
+            throw invalid;
+        }
+        Thread previous = this.recordedPlanThread;
+        this.recordedPlanThread = Thread.currentThread();
+        try {
+            audit(apply, "Apply configuration plan " + operationId);
+        } finally {
+            this.recordedPlanThread = previous;
+        }
+        // The durable receipt has committed. A notification failure must not turn it into a failed write.
+        try {
+            postConfigurationChangedEvent("");
+        } catch (RuntimeException failure) {
+            auditLogger.warn("{} ConfigurationService - Cannot publish change event for committed plan {}",
+                    AuditContext.currentOrInternal(), operationId, failure);
+        }
+    }
 
     @Override
     public synchronized void updateRevision(String pid, String expectedRevision, Map<String, Object> properties)
@@ -152,6 +194,9 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
     }
 
     private void postConfigurationChangedEvent(String pid) {
+        if (this.recordedPlanThread == Thread.currentThread()) {
+            return;
+        }
         Optional<AuditContext> auditContext = AuditContext.current();
 
         if (auditContext.isPresent()) {
