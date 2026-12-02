@@ -129,8 +129,7 @@ def publish(home, directory):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
     lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        # All three launchers share this directory. Only the lock holder may
-        # discard a previous process's incomplete configuration.
+        # Only the lock holder may discard a previous incomplete configuration.
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         pending = directory / '.config.ini.pending'
         pending.unlink(missing_ok=True)

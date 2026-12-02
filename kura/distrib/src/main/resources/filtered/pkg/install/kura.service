@@ -16,6 +16,8 @@ After=kura-journal-export.socket kura-ownership-markers.socket kura-firewall-tab
 [Service]
 User=kurad
 Group=kurad
+CacheDirectory=kura-main-framework
+CacheDirectoryMode=0700
 Environment=KURA_MANAGED_ICMP_PROBE=1
 Environment=KURA_MANAGED_FIREWALL_TABLES=1
 Environment=KURA_MANAGED_FIREWALL_PUBLICATION=1

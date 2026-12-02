@@ -47,6 +47,7 @@ class OrdinaryLauncherTests(unittest.TestCase):
             source = source.replace('export PATH=', '# original export PATH=', 1)
             source = source.replace('export MALLOC_ARENA_MAX=1', 'export PATH="' + str(self.fake) + ':/usr/bin:/bin"\nexport MALLOC_ARENA_MAX=1', 1)
             source = source.replace('/tmp/.kura/configuration', str(self.root / 'configuration'))
+            source = source.replace('/var/cache/kura-main-framework', str(self.root / 'service-cache'))
             source = source.replace('/var/run/kura.pid', str(self.root / 'kura.pid'))
             source = source.replace('/var/log/', str(self.root) + '/')
             source = source.replace('/etc/kura-startup', str(self.nm_startup))
@@ -289,6 +290,18 @@ except OSError:
                 return json.loads(self.record.read_text())
             time.sleep(.01)
         self.fail('recording Java was not invoked')
+
+    def test_managed_background_launcher_uses_the_private_framework_cache(self):
+        cache = self.root / 'service-cache'
+        cache.mkdir(mode=0o700)
+        result = self.launch(extra_env={'CACHE_DIRECTORY': str(cache)})
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        configuration = cache / 'configuration'
+        arguments = self.args()
+        self.assertEqual(arguments[arguments.index('-configuration') + 1], str(configuration))
+        self.assertTrue((configuration / 'config.ini').is_file())
+        self.assertFalse((self.root / 'configuration').exists())
 
     def test_absent_opt_in_keeps_historical_arguments_and_no_agent_dependency(self):
         result = self.launch()

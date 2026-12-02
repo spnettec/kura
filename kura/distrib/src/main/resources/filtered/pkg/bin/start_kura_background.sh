@@ -59,7 +59,11 @@ fi
 # Use the same credential for the installed service and direct launchers.
 . "${DIR}/bin/kura_credential_env.sh" || exit 1
 
-python3 -I -B "${DIR}/bin/kura_framework_config.py" "${DIR}" /tmp/.kura/configuration || exit 1
+configuration=/tmp/.kura/configuration
+if [ "${CACHE_DIRECTORY:-}" = /var/cache/kura-main-framework ]; then
+    configuration="$CACHE_DIRECTORY/configuration"
+fi
+python3 -I -B "${DIR}/bin/kura_framework_config.py" "${DIR}" "$configuration" || exit 1
 
 # A failed console redirection in the child would publish the PID of a dead process.
 exec 4>>/var/log/kura-console.log || exit 1
@@ -88,7 +92,7 @@ nohup python3 -I "${DIR}/bin/kura_key_store.py" exec-java "$@" \
         -Dosgi.console=5002 \
         -Declipse.consoleLog=true \
         -jar ${DIR}/plugins/org.eclipse.equinox.launcher-@org.eclipse.equinox.launcher.version@.jar \
-        -configuration /tmp/.kura/configuration >&4 2>&1 4>&- 3>&- &
+        -configuration "$configuration" >&4 2>&1 4>&- 3>&- &
 
 KURA_PID=$!
 if ! printf '%s\n' "$KURA_PID" >&3; then
