@@ -43,7 +43,7 @@ from kura_key_service_lifecycle import (Lifecycle, validate_record, validate_pub
                                        active_journal_count, ARCHIVE_INTENT_CONTEXT, ARCHIVE_RECEIPT_CONTEXT,
                                        PRIVATE_FENCE_PURPOSE, PRIVATE_FENCE_CONTEXT, validate_gwt_intent, validate_sender_attempt,
                                        check_sender_original, GENERATION_RESTORE_CONTEXT,
-                                       validate_generation_restore_intent)
+                                       validate_generation_restore_intent, restored_key_digest)
 
 SOCKET = "/run/kura-key-service/control.sock"
 STATE = "/var/lib/kura-key-service"
@@ -1219,6 +1219,24 @@ class Manager:
         require(cohort is None or binding == cohort, 'COHORT_CHANGED')
         component.require_start(source, binding)
 
+    def recovery_start_authorized(self, source):
+        restored = set()
+        for admission in self.sender_admissions.records():
+            target = admission['target']
+            if admission['source'] != 'recovery' or target['action'] not in ('restore', 'generation-restore'):
+                continue
+            original = self.sender_admissions.native(target)
+            if original is not None and original['state'] == 'SUCCEEDED':
+                response = original['response']
+                if restored_key_digest(response) == source['keySha256'] and response.get('ringSha256') == source['ringSha256']:
+                    restored.add(target['operationId'])
+        if not restored:
+            return
+        from kura_key_recovery_start import Starter
+        started = {record['restoreOperationId'] for record in Starter(self).records()
+                   if record['state'] == 'SUCCEEDED' and record['keySha256'] == source['keySha256']}
+        require(restored <= started, 'RECOVERY_START_REQUIRED')
+
     @staticmethod
     def writer_process(pid):
         require(type(pid) is int and pid > 0, 'INVALID_WRITER')
@@ -1323,6 +1341,7 @@ class Manager:
             with self.lock(self.store.path('/etc/kura/credentials/.provision.lock'), False):
                 _, _, _, _, _, source = self.generation_source()
                 require(all(request[k] == source[k] for k in source), 'CONFLICT')
+                self.recovery_start_authorized(source)
                 self.generation_start_authorized(source, cohort)
                 fd = self.writer_lock(create=True)
                 accepted = False
@@ -1816,6 +1835,7 @@ class Manager:
                         raise Failure("UNSAFE_FILESYSTEM") from None
                     require(all(request[k] == source[k] for k in ("keySha256", "ringSha256")), "CONFLICT")
                     cohort = self.require_generation_cohort() if source['ringSha256'] is not None else None
+                    self.recovery_start_authorized(source)
                     self.generation_start_authorized(source, cohort)
                     return dict(schema=1, state="CREDENTIAL_READY", **source)
         if action == "generation-start-admission":
@@ -1828,7 +1848,9 @@ class Manager:
                     _, metadata, _ = self.generations()
                     require(all(request[k] == metadata[k] for k in ("ringSha256", "activeKeySha256")), "CONFLICT")
                     cohort = self.require_generation_cohort()
-                    self.generation_start_authorized(dict(keySha256=metadata['activeKeySha256'], ringSha256=metadata['ringSha256']), cohort)
+                    source = dict(keySha256=metadata['activeKeySha256'], ringSha256=metadata['ringSha256'])
+                    self.recovery_start_authorized(source)
+                    self.generation_start_authorized(source, cohort)
                     return dict(schema=1, state="GENERATION_READY", ringSha256=metadata["ringSha256"],
                                 activeKeySha256=metadata["activeKeySha256"])
         if action == "generation-restore":

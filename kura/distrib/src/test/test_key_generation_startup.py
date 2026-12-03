@@ -45,7 +45,7 @@ class GenerationStartupTest(unittest.TestCase):
         self.put("provisioned.json", service.encode(dict(schema=1, keySha256=self.metadata["activeKeySha256"],
                                                         origin="fresh", legacyKey=False, unitDigests=[])))
         self.put(".provision.lock", b"")
-        for name, data in (("admission.lock", b""), ("journal.key", secrets.token_bytes(32))):
+        for name, data in (("admission.lock", b""), ("sender-admission.lock", b""), ("journal.key", secrets.token_bytes(32))):
             p = self.state / name
             p.write_bytes(data)
             p.chmod(0o600)
@@ -264,6 +264,40 @@ class GenerationStartupTest(unittest.TestCase):
         with self.assertRaises(service.Failure) as caught:
             manager.handle(self.credential_request(), recovery_only=True)
         self.assertEqual("FORBIDDEN", caught.exception.reason)
+
+    def test_restored_key_requires_the_pending_restore_to_have_its_own_start_receipt(self):
+        self.single_key()
+        manager = service.Manager(self.root, owner=os.geteuid())
+        restore_id = str(uuid.uuid4())
+        start_id = str(uuid.uuid4())
+        key = hashlib.sha256(self.active).hexdigest()
+        original = dict(schema=1, operationId=restore_id, state="SUCCEEDED", action="restore", keySha256=key,
+                        keyChanged=True, existingReceiptPreserved=True)
+        (self.state / "operations" / (restore_id + ".json")).write_bytes(service.encode(dict(schema=1,
+                operationId=restore_id, action="restore", requestTag="a" * 64, state="SUCCEEDED", response=original)))
+        manager.sender_admissions.write(dict(schema=1, purpose=service.SENDER_ADMISSION_PURPOSE,
+                admissionId=str(uuid.uuid4()), source="recovery", state="TERMINAL", parentAdmissionId=None,
+                owner=dict(pid=100, uid=1456, startTicks="100", bootId=str(uuid.uuid4())),
+                namespaceSha256=manager.gwt_namespace()["namespaceSha256"], requestTag="a" * 64,
+                target=dict(directory="operations", operationId=restore_id, action="restore",
+                            requestTag="a" * 64, continuation=False)))
+        startups = self.state / "startups"
+        startups.mkdir(mode=0o700)
+        with self.assertRaises(service.Failure) as blocked:
+            manager.handle(self.credential_request(False))
+        self.assertEqual("RECOVERY_START_REQUIRED", blocked.exception.reason)
+        for linked_restore in (str(uuid.uuid4()), restore_id):
+            response = dict(schema=1, operationId=start_id, restoreOperationId=linked_restore, keySha256=key,
+                            action="core-start", state="SUCCEEDED", scope="SYSTEMD_JOB_ACCEPTED",
+                            jobPath="/org/freedesktop/systemd1/job/12")
+            record = dict(schema=1, operationId=start_id, restoreOperationId=linked_restore, keySha256=key,
+                          requestTag="b" * 64, state="SUCCEEDED", response=response)
+            (startups / (start_id + ".json")).write_bytes(service.encode(record))
+            if linked_restore != restore_id:
+                with self.assertRaises(service.Failure) as blocked:
+                    manager.handle(self.credential_request(False))
+                self.assertEqual("RECOVERY_START_REQUIRED", blocked.exception.reason)
+        self.assertEqual("CREDENTIAL_READY", manager.handle(self.credential_request(False))["state"])
 
     @unittest.skipUnless(sys.platform == "linux" and os.geteuid() == 0, "Isolated Linux Root socket only")
     def test_real_isolated_managed_entrypoint_blocks_original_unknown_before_any_core_start(self):
