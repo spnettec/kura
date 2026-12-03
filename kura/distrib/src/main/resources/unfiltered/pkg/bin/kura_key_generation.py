@@ -52,6 +52,8 @@ NATIVE_AGENT_PROGRAM_SHAS = frozenset((
     'c14ea7de8785e4c452ddaf91cec2aeeb8e4b6e42c5918d3827e8c99e17a358c6',
     # 30d02f5, ARM64 native-nonroot-v1 from the paired R181 release.
     '1558a0b91d29516e291aef30241acfd4888ef0d16f9aff4d18ad17fd22bc388e',
+    # ARM64 native-nonroot-v1 executable from R248, retained by the R260 package.
+    'd858bba57513d6a268097c228f703427efb8d6882bf8a5c82c12c32944d7b05b',
 ))
 NATIVE_AGENT_CONFIG = '/etc/kura-management-agent-runtime'
 NATIVE_AGENT_IDENTITY = '/etc/kura-management-runtime/agent.json'
