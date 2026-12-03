@@ -548,7 +548,17 @@ class SenderAdmissions:
                     self.require_capacity()
                     value = self.write(dict(value, state='INTAKE')); self.context.current = value
                 # Persist intake before any native handler, even one that fails its own preflight.
-                result = dispatch(request['request'])
+                try:
+                    result = dispatch(request['request'])
+                except Failure as failure:
+                    if (value['source'] == 'local-admin' and request['request']['action'] == 'generation-publish'
+                            and failure.reason == 'CORE_NOT_ACTIVE'):
+                        # Direct publication checks the active writer before saving
+                        # its native intent. Seal only this synchronous refusal.
+                        with self.manager.lock(self.manager.state/'admission.lock', False):
+                            self.require_no_native(value['target']['operationId'])
+                            self.write(dict(value, state='NOT_ADMITTED'))
+                    raise
                 if self.settled(value) and value['parentAdmissionId'] is not None:
                     parent = self.load(value['parentAdmissionId']); require(parent is not None, 'UNSAFE_JOURNAL'); self.settled(parent)
                 return result

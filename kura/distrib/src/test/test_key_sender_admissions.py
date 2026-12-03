@@ -124,6 +124,45 @@ class SenderAdmissionsTest(unittest.TestCase):
         self.assertEqual('NOT_ADMITTED',self.reserve(self.request('recovery'))['state'])
         self.assertEqual([1],calls);self.assertEqual([],list(self.manager.operations.iterdir()))
 
+    def test_inactive_main_refuses_direct_publication_without_leaving_intake(self):
+        request = self.request('local-admin')
+        native = self.original(request)
+        native.update(action='generation-publish', preparationId=str(uuid.uuid4()),
+                      verificationId=str(uuid.uuid4()), expectedRingSha256='1'*64,
+                      expectedCohortSha256='2'*64)
+        self.assertTrue(self.reserve(request)['newlyReserved'])
+
+        def refused(_wire):
+            self.assertEqual('INTAKE', self.coordinator.load(request['admissionId'])['state'])
+            raise service.Failure('CORE_NOT_ACTIVE')
+
+        with self.assertRaisesRegex(service.Failure, '^CORE_NOT_ACTIVE$'):
+            self.execute(request, refused)
+        self.assertEqual('NOT_ADMITTED', self.read(request)['state'])
+        self.assertIsNone(self.manager.record(native['operationId']))
+        self.assertTrue(self.reserve(self.request('local-admin'))['newlyReserved'])
+
+    def test_inactive_main_error_cannot_hide_existing_native_publication(self):
+        request = self.request('local-admin')
+        native = self.original(request)
+        native.update(action='generation-publish', preparationId=str(uuid.uuid4()),
+                      verificationId=str(uuid.uuid4()), expectedRingSha256='1'*64,
+                      expectedCohortSha256='2'*64)
+        self.assertTrue(self.reserve(request)['newlyReserved'])
+
+        def refused(_wire):
+            identity = native['operationId']
+            path = self.manager.operations / (identity + '.json')
+            value = dict(schema=1, operationId=identity, action=native['action'],
+                         requestTag=self.coordinator.tag(native), state='INTENT', response=None)
+            self.manager.atomic(path, service.encode(value), no_replace=True)
+            raise service.Failure('CORE_NOT_ACTIVE')
+
+        with self.assertRaisesRegex(service.Failure, '^UNRESOLVED_OPERATION$'):
+            self.execute(request, refused)
+        self.assertEqual('INTAKE', self.read(request)['state'])
+        self.assertEqual('INTENT', self.manager.record(native['operationId'])['state'])
+
     def test_closing_a_reservation_rejects_any_other_native_directory_using_its_uuid(self):
         for directory in ('startups','handoffs'):
             request=self.request('recovery');self.reserve(request);identity=self.original(request)['operationId']
