@@ -22,7 +22,7 @@ MVN="${MVN:-mvn}"
 RUN_TESTS="${RUN_TESTS:-0}"
 RUN_IT="${RUN_IT:-0}"
 BUILD_DOCKER="${BUILD_DOCKER:-1}"
-KURA_BUILD_QUALIFIER="${KURA_BUILD_QUALIFIER:-$(date -u +%Y%m%d%H%M)}"
+KURA_BUILD_QUALIFIER="${KURA_BUILD_QUALIFIER:-$(date -u +%Y%m%d%H%M%S)}"
 for flag in "$RUN_TESTS" "$RUN_IT" "$BUILD_DOCKER"; do
     [[ "$flag" == 0 || "$flag" == 1 ]] || { echo "Build flags must be 0 or 1" >&2; exit 2; }
 done
