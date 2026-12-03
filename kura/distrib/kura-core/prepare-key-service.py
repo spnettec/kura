@@ -119,6 +119,11 @@ def bind_published_predecessors(manifest, paths):
             '806e9bd94ee52bf2aa6184e206d03f43dd3e3f13e62ea7c478bc12c9d04f70d5':
                 '6120594db40f263e01471d91813806dcefec04de539fa7ea14c901da95fce655',
         },
+        # Snapshot rewrap accepts the runtime's empty configuration representation.
+        'libexec/key-recovery/kura-offline-recovery.jar': {
+            '81ed79443138958b8363193f35877ff4c68783f996780be90e9d9c4ac4afeaf7':
+                '99f647964fbbb44e32b098bab1e1b2a7e0a3719958bac4cdd322a34456066487',
+        },
     }
     current = manifest['generation']['files'] | manifest['files']
 
