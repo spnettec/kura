@@ -416,6 +416,17 @@ class SenderAdmissions:
             for value in self.records():
                 if value['admissionId'] not in excluded: require(self.settled(value), 'UNRESOLVED_OPERATION')
 
+    def preparation_pending(self, target):
+        if target['action'] != 'generation-prepare':
+            return False
+        try:
+            self.manager.require_closed_preparations()
+        except Failure as failure:
+            if failure.reason != 'PREPARATION_PENDING':
+                raise
+            return True
+        return False
+
     @staticmethod
     def view(value, *, fresh=False):
         return dict(schema=1, admissionId=value['admissionId'], state=value['state'], source=value['source'],
@@ -473,6 +484,11 @@ class SenderAdmissions:
                 namespaceSha256=request['namespaceSha256'], owner=owner, requestTag=tag, target=target,
                 parentAdmissionId=parent, state='NOT_ADMITTED' if denied else 'RESERVED')
             with self.manager.lock(self.manager.state/'admission.lock', False):
+                # A second open preparation is rejected while no business writer has run.
+                if not denied and self.preparation_pending(target):
+                    self.require_no_native(target['operationId'])
+                    denied = True
+                    value['state'] = 'NOT_ADMITTED'
                 try:
                     self.require_capacity(admission=value)
                 except Failure as failure:
@@ -523,6 +539,10 @@ class SenderAdmissions:
             try:
                 self.require_settled()
                 with self.manager.lock(self.manager.state/'admission.lock', False):
+                    if self.preparation_pending(value['target']):
+                        self.require_no_native(value['target']['operationId'])
+                        self.write(dict(value, state='NOT_ADMITTED'))
+                        raise Failure('PREPARATION_PENDING')
                     # Also cover reservations saved by an older version: no new
                     # INTAKE is allowed to discover capacity only in its writer.
                     self.require_capacity()

@@ -82,6 +82,38 @@ class SenderAdmissionsTest(unittest.TestCase):
         self.assertEqual('TERMINAL',self.read(core)['state'])
         self.assertTrue(self.reserve(self.request('recovery'))['newlyReserved'])
 
+    def generation_prepare(self):
+        request = self.request()
+        self.original(request).update(action='generation-prepare',
+                                      expectedSource=dict(keySha256='1'*64, ringSha256=None))
+        return request
+
+    def test_pending_preparation_refuses_a_new_sender_before_intake(self):
+        request = self.generation_prepare()
+        with patch.object(self.manager, 'require_closed_preparations',
+                          side_effect=service.Failure('PREPARATION_PENDING')):
+            result = self.reserve(request)
+            self.assertEqual('NOT_ADMITTED', result['state'])
+            self.assertFalse(result['newlyReserved'])
+            self.assertEqual('NOT_ADMITTED', self.read(request)['state'])
+            with self.assertRaises(service.Failure):
+                self.execute(request, lambda wire: self.fail('refused preparation must not reach its writer'))
+        self.assertIsNone(self.manager.record(self.original(request)['operationId']))
+        self.assertTrue(self.reserve(self.generation_prepare())['newlyReserved'])
+
+    def test_preparation_gate_is_rechecked_before_an_existing_reservation_enters_intake(self):
+        request = self.generation_prepare()
+        self.assertTrue(self.reserve(request)['newlyReserved'])
+        calls = []
+        with patch.object(self.manager, 'require_closed_preparations',
+                          side_effect=service.Failure('PREPARATION_PENDING')):
+            with self.assertRaises(service.Failure) as error:
+                self.execute(request, lambda wire: calls.append(wire))
+        self.assertEqual('PREPARATION_PENDING', error.exception.reason)
+        self.assertEqual([], calls)
+        self.assertEqual('NOT_ADMITTED', self.read(request)['state'])
+        self.assertIsNone(self.manager.record(self.original(request)['operationId']))
+
     def test_missing_native_after_intake_remains_unknown_and_cannot_close_or_dispatch_again(self):
         request=self.request();self.reserve(request);calls=[]
         def rejected(wire):calls.append(1);raise service.Failure('BACKUP_REJECTED')
