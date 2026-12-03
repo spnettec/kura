@@ -354,6 +354,62 @@ except OSError:
         self.assertEqual(config.stat().st_ino, complete.st_ino)
         self.assertEqual(set(config.parent.iterdir()), {config})
 
+    def test_native_debian_siblings_wait_for_configuration_without_hiding_other_bundles(self):
+        generator = self.bin / 'gen_config_ini.sh'
+        shutil.copyfile(SCRIPT.parents[3] / 'unfiltered/pkg/bin/gen_config_ini.sh', generator)
+        directory = self.root / 'configuration'
+        native = self.root / 'kura'
+        native.symlink_to(self.root, target_is_directory=True)
+        registry = self.root / 'framework/sibling-install-order'
+        registry.write_text('position\nwire-test\n')
+        for sibling, jar in [('position', 'shared.jar'), ('firewall', 'native-firewall.jar'),
+                             ('wire-test', 'shared.jar'), ('manual', 'site.jar')]:
+            self.fixture_bundle(self.root / 'siblings' / sibling / '4s' / jar, 'fixture.' + sibling,
+                                'Import-Package', 'org.eclipse.kura.comm;version="[2,3)"')
+        dpkg = self.fake / 'dpkg-query'
+        package_rows = self.root / 'package-states'
+        dpkg.write_text(f'#!/bin/sh\ncat "{package_rows}"\n')
+        dpkg.chmod(0o700)
+        config = runpy.run_path(str(self.bin / 'kura_framework_config.py'))['publish']
+        core = 'kura-core installed 6.0.0\n'
+        with patch.dict(config.__globals__, DEBIAN_HOME=native, DPKG_QUERY=dpkg):
+            for state in ('unpacked', 'half-installed', 'half-configured', 'triggers-awaited', 'config-files'):
+                with self.subTest(state=state):
+                    package_rows.write_text(core + f'kura-position {state} 2.0.0\n'
+                                            + 'kura-firewall-only unpacked 3.0.0\n')
+                    config(self.root, directory)
+                    bundles = (directory / 'config.ini').read_text()
+                    self.assertNotIn('/position/', bundles)
+                    self.assertNotIn('/firewall/', bundles)
+                    self.assertIn('/wire-test/4s/shared.jar', bundles)
+                    self.assertIn('/manual/4s/site.jar', bundles)
+
+            package_rows.write_text(core + 'kura-position installed 2.0.0\nkura-firewall-only installed 3.0.0\n')
+            config(self.root, directory)
+            bundles = (directory / 'config.ini').read_text()
+            self.assertIn('/position/4s/shared.jar', bundles)
+            self.assertIn('/firewall/4s/native-firewall.jar', bundles)
+            self.assertNotIn('/wire-test/4s/shared.jar', bundles)
+            self.assertEqual(registry.read_text(), 'position\nwire-test\n')
+
+            package_rows.write_text('kura-position unpacked 2.0.0\n')
+            config(self.root, directory)
+            self.assertIn('/position/4s/shared.jar', (directory / 'config.ini').read_text())
+
+    def test_debian_state_change_keeps_previous_framework_configuration(self):
+        directory = self.root / 'configuration'
+        config = runpy.run_path(str(self.bin / 'kura_framework_config.py'))['publish']
+        config(self.root, directory)
+        previous = (directory / 'config.ini').stat()
+        initial = {'kura-core': ('installed', '6.0.0'), 'kura-position': ('installed', '2.0.0')}
+        unpacked = {**initial, 'kura-position': ('unpacked', '2.0.1')}
+        observed = iter((initial, unpacked))
+        with patch.dict(config.__globals__, native_package_states=lambda home: next(observed)):
+            with self.assertRaisesRegex(ValueError, 'package state changed'):
+                config(self.root, directory)
+        self.assertEqual((directory / 'config.ini').stat().st_ino, previous.st_ino)
+        self.assertEqual(set(directory.iterdir()), {directory / 'config.ini'})
+
     def test_configuration_writeback_errors_reach_the_launcher(self):
         publish = runpy.run_path(str(self.bin / 'kura_framework_config.py'))['publish']
         directory = self.root / 'configuration'

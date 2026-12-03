@@ -3,9 +3,14 @@
 TEMPLATE=$1
 ROOT=$2
 SIBLING_ROOT="${3:-}"
+if [ "$#" -ge 3 ]; then
+    shift 3
+else
+    set --
+fi
 
 usage() {
-    >&2 echo "Usage: gen_config_ini.sh <config.ini template> <plugin root directory> [sibling root directory]"
+    >&2 echo "Usage: gen_config_ini.sh <config.ini template> <plugin root directory> [sibling root directory [pending sibling names...]]"
 }
 
 abspath() {
@@ -236,6 +241,12 @@ then
     # dirs numerically (shell glob order, e.g. 3 3s 4 4s 5 5s 6 6s).
     for NAME in ${ORDERED_SIBLINGS}
     do
+        case " $* " in
+            *" ${NAME} "*)
+                log_conflict "Debian sibling '${NAME}' is not configured; deferring its bundles"
+                continue
+                ;;
+        esac
         if [ "${NAME}" = management-agent ]; then
             log_conflict "legacy management-agent directory retained but not loaded; install the paired external adapter"
             continue

@@ -16,6 +16,33 @@ API_PACKAGES = frozenset('org.eclipse.kura.' + name for name in ('channel', 'com
 API_VERSION = '2.0.0'
 BUNDLE_ENTRY = rb'reference\\:file\\:(.+)@[0-9](?:\\:start)?'
 HEADER_SEPARATOR = re.compile(r'"(?:[^"\\]|\\.)*"|[,;]')
+DEBIAN_HOME = Path('/opt/eclipse/kura')
+DPKG_QUERY = Path('/usr/bin/dpkg-query')
+
+
+def native_package_states(home):
+    if home.resolve() != DEBIAN_HOME.resolve() or not DPKG_QUERY.exists():
+        return {}
+    result = subprocess.run([DPKG_QUERY, '--admindir=/var/lib/dpkg', '-W',
+                             '-f=${Package} ${db:Status-Status} ${Version}\n', 'kura-*'],
+                            capture_output=True, text=True)
+    if result.returncode == 1 and not result.stdout:
+        return {}  # A dpkg-extracted runtime can use the same location.
+    result.check_returncode()
+    packages = {}
+    for line in result.stdout.splitlines():
+        package, status, version = line.split(' ', 2)
+        packages[package] = (status, version)
+    return packages if 'kura-core' in packages else {}
+
+
+def pending_siblings(packages):
+    # Native sibling packages use their directory name after kura-, apart
+    # from kura-firewall-only. Core and the external Agent have separate gates.
+    return sorted('firewall' if package == 'kura-firewall-only' else package.removeprefix('kura-')
+                  for package, (status, _) in packages.items()
+                  if package not in ('kura-core', 'kura-management-agent')
+                  and status != 'installed')
 
 
 def manifest_clauses(header):
@@ -141,7 +168,9 @@ def publish(home, directory):
                 output.flush()
                 # The independently paired loader appends its normal bundle
                 # list. Template read errors above must reach the launcher.
+                package_states = native_package_states(home)
                 command = [home / 'bin/gen_config_ini.sh', os.devnull, home / 'plugins', home / 'siblings']
+                command.extend(pending_siblings(package_states))
                 configured = subprocess.run(command, stdout=subprocess.PIPE, check=True).stdout
                 check_api_bundles(home, configured)
                 if recovery is not None:
@@ -151,6 +180,8 @@ def publish(home, directory):
                     configured = configured.replace(marker, marker + entry, 1)
                 output.write(configured)
                 os.fsync(output.fileno())
+            if package_states and package_states != native_package_states(home):
+                raise ValueError('Kura Debian package state changed while generating the bundle list')
             os.replace(pending, directory / 'config.ini')
             os.fsync(lock)
         finally:
