@@ -17,7 +17,8 @@ import types
 
 INSTALLER_STEPS = ('layout', 'brokers', 'runtime', 'https', 'ownership')
 UPGRADE_CAPTURE = 'upgrade-capture.json'
-CONFIGURE_FILES = {'intent.json', 'prepared.json', 'ready.json', 'configured.json', UPGRADE_CAPTURE,
+BROKERS_RESUMED = 'brokers-resumed.json'
+CONFIGURE_FILES = {'intent.json', 'prepared.json', 'ready.json', 'configured.json', UPGRADE_CAPTURE, BROKERS_RESUMED,
                    'layout-repair.json', 'issued-layout-handoff.json', 'issued-layout-verified.json',
                    'runtime-data-intent.json', 'runtime-data-handoff.json',
                    'retained-data-intent.json', 'retained-data-handoff.json'} | {
@@ -914,7 +915,7 @@ class Configure:
             self.policy.sync(self.physical)
             self.policy.sync(destination)
 
-    def apply(self, action, reconcile=None):
+    def apply(self, action, reconcile=None, *, resume_brokers=None):
         policy, require = self.policy, self.api.require
         with policy.locked():
             policy.check_records()
@@ -1009,9 +1010,16 @@ class Configure:
                     self.publish(directory, original, 'ready', recovery, secret)
                     return 'READY', mode
                 return 'PREPARED', mode
+            require(policy.read(ready, limit=4096) == ready_body, 'Invalid configure data receipt')
+            resumed = directory / BROKERS_RESUMED
+            brokers_ready = os.path.lexists(resumed)
+            if brokers_ready:
+                require(policy.read(resumed, limit=4096) == self.body(original, 'brokers-resumed', recovery, secret),
+                        'Invalid broker recovery receipt')
+            existing = self.source()
             if action in ('configured', 'sibling-code', 'configure-route'):
-                require(fence is None and policy.read(ready, limit=4096) == ready_body
-                        and self.source()['mode'] == 'install', 'Core configuration is still in progress')
+                require(fence is None and brokers_ready and existing['mode'] == 'install',
+                        'Core configuration is still in progress')
                 receipt = directory / 'configured.json'
                 if not os.path.lexists(receipt):
                     if action == 'configure-route':
@@ -1023,10 +1031,21 @@ class Configure:
                 if action == 'sibling-code':
                     reconcile()
                 return 'CONFIGURED', mode
-            require(policy.read(ready, limit=4096) == ready_body and action in ('status', 'retire-copy'),
-                    'Invalid configure data receipt')
-            existing = self.source()
+            if fence is None:
+                require(action == 'status' and brokers_ready and existing['mode'] == 'install',
+                        'Released Core is missing its original broker recovery receipt')
+                return 'RELEASED', mode
+            require(action in ('status', 'retire-copy', 'resume-brokers'), 'Invalid configure data receipt')
             require(existing == recovery or existing['mode'] == 'install', 'Refusing a different configure recovery copy')
+            if action == 'resume-brokers':
+                retired = self.copies['upgrade'].with_name('.kura-preserve.retired.' + original)
+                require(existing['mode'] == 'install' and not os.path.lexists(retired),
+                        'Original recovery copy is still present')
+                if not brokers_ready:
+                    resume_brokers()
+                    os.sync()
+                    self.publish(directory, original, 'brokers-resumed', recovery, secret)
+                return 'READY', mode
             if action == 'retire-copy' and mode == 'upgrade':
                 path = self.copies[mode]
                 retired = path.with_name('.kura-preserve.retired.' + original)
@@ -1079,7 +1098,7 @@ def check_aborted_change(marker, phases):
 
 def main():
     actions = {'check-abort', 'status', 'resume', 'begin', 'prepared', 'restore-packages', 'restore-data', 'restore-siblings', 'ready', 'retire-copy',
-               'configured', 'configure-route', 'sibling-code'} | {
+               'resume-brokers', 'configured', 'configure-route', 'sibling-code'} | {
         f'setup-{step}' for step in INSTALLER_STEPS
     }
     if os.geteuid() != 0 or len(sys.argv) != 2 or sys.argv[1] not in actions:
@@ -1119,6 +1138,18 @@ def main():
                 subprocess.run(['/bin/bash', str(check), option], stdout=sys.stderr, check=True, timeout=30)
 
         configure.finish_issued_layout(check_install_policy)
+    def run_broker_helpers(command):
+        helpers = (
+            ('kura_clock_setup.py', CORE_CONFIGURE_CLOCK_SETUP_SHA),
+            ('kura_reboot_setup.py', CORE_CONFIGURE_REBOOT_SETUP_SHA),
+        )
+        for helper, expected in helpers:
+            source = policy.read(physical / 'bin' / helper, private=False)
+            lifecycle.require(hashlib.sha256(source).hexdigest() == expected, 'Unpaired Core broker setup')
+        for helper, _ in helpers:
+            subprocess.run(['/usr/bin/python3', '-I', '-B', '/opt/eclipse/kura/bin/' + helper,
+                            command], check=True, timeout=45)
+
     if action.startswith('setup-'):
         step = action.removeprefix('setup-')
 
@@ -1137,16 +1168,7 @@ def main():
                 return
             # PID 1 may have reopened persistently enabled listeners after
             # unpack. Restore the original fences before issuing this step.
-            helpers = (
-                ('kura_clock_setup.py', CORE_CONFIGURE_CLOCK_SETUP_SHA),
-                ('kura_reboot_setup.py', CORE_CONFIGURE_REBOOT_SETUP_SHA),
-            )
-            for helper, expected in helpers:
-                source = policy.read(physical / 'bin' / helper, private=False)
-                lifecycle.require(hashlib.sha256(source).hexdigest() == expected, 'Unpaired Core broker setup')
-            for helper, _ in helpers:
-                subprocess.run(['/usr/bin/python3', '-I', '-B', '/opt/eclipse/kura/bin/' + helper,
-                                'reassert_quiescence'], check=True, timeout=45)
+            run_broker_helpers('reassert_quiescence')
 
         configure.run_step(step, invoke, prepare_brokers=prepare_brokers)
         return
@@ -1157,7 +1179,7 @@ def main():
                           'Unpaired sibling ownership policy')
         subprocess.run(['/usr/bin/python3', '-I', '-B', str(helper), '--sibling-code'], check=True)
 
-    phase, mode = configure.apply(action, reconcile)
+    phase, mode = configure.apply(action, reconcile, resume_brokers=lambda: run_broker_helpers('resume'))
     print(phase, mode, physical)
 
 

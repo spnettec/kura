@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import uuid
 
 import test_key_service_lifecycle as fixtures
@@ -361,9 +361,23 @@ class ConfigureTest(unittest.TestCase):
         self.assertEqual(('PREPARED', 'install'), self.controller().apply('status'))
         self.assertEqual(('READY', 'install'), self.configure.apply('ready'))
         self.configure.apply('retire-copy')
+        resumed = self.stage / configure.BROKERS_RESUMED
+        with patch.object(configure.os, 'sync', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.configure.apply('resume-brokers', resume_brokers=lambda: None)
+        self.assertFalse(resumed.exists())
+        self.assertEqual(self.fence, self.policy.fence())
+        brokers = Mock()
+        self.configure.apply('resume-brokers', resume_brokers=brokers)
+        self.controller().apply('resume-brokers', resume_brokers=brokers)
+        brokers.assert_called_once_with()
         previous = self.fixture.data_identity()
         self.policy.leave()
-        self.assertEqual(('READY', 'install'), self.controller().apply('status'))
+        self.assertEqual(('RELEASED', 'install'), self.controller().apply('status'))
+        witness = resumed.read_bytes()
+        resumed.unlink()
+        with self.assertRaisesRegex(lifecycle.Refused, 'missing its original broker recovery receipt'):
+            self.controller().apply('resume')
+        self.policy.create(resumed, witness)
         self.policy.leave()
         self.assertEqual(previous, self.fixture.data_identity())
         self.assertEqual([self.fence['id'] + '.json'], [p.name for p in (self.policy.state/'package-history').iterdir()])
@@ -374,6 +388,7 @@ class ConfigureTest(unittest.TestCase):
         self.install_steps()
         self.configure.apply('prepared')
         self.configure.apply('ready')
+        self.configure.apply('resume-brokers', resume_brokers=lambda: None)
         calls = []
         def reconcile():
             calls.append('ownership')
@@ -655,6 +670,8 @@ class ConfigureTest(unittest.TestCase):
         archived.write_bytes(raw)
         identity = archived.stat()
         self.assertEqual(('READY', 'upgrade'), self.configure.apply('ready'))
+        with self.assertRaisesRegex(lifecycle.Refused, 'Original recovery copy is still present'):
+            self.configure.apply('resume-brokers', resume_brokers=lambda: None)
         with patch.object(configure.shutil, 'rmtree', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             self.configure.apply('retire-copy')
         self.assertFalse(copy.exists())

@@ -571,20 +571,24 @@ function postInstall {
         python3 -I -B "${INSTALL_DIR}/kura/bin/kura_clock_setup.py" restore_retained_sender >> ${LOG} 2>&1 || return 1
         python3 -I -B "${INSTALL_DIR}/kura/bin/kura_network_sender_retention.py" restore >> "${LOG}" 2>&1 || return 1
         packageConfigure ready >> "${LOG}" 2>&1 || return 1
-    elif [ "${CONFIGURE_PHASE}" != READY ]; then
-        return 1
+        CONFIGURE_PHASE=READY
     fi
 
-    packageConfigure retire-copy >> "${LOG}" 2>&1 || return 1
-    python3 -I "${INSTALL_DIR}/kura/bin/kura_key_service_lifecycle.py" --leave >> ${LOG} 2>&1 || return 1
+    if [ "${CONFIGURE_PHASE}" = READY ]; then
+        packageConfigure retire-copy >> "${LOG}" 2>&1 || return 1
+        # The reboot broker needs a stopped Main. Keep the fence through both
+        # broker resumes, even if PID 1 restarts during package configuration.
+        packageConfigure resume-brokers >> "${LOG}" 2>&1 || return 1
+        python3 -I "${INSTALL_DIR}/kura/bin/kura_key_service_lifecycle.py" --leave >> ${LOG} 2>&1 || return 1
+    elif [ "${CONFIGURE_PHASE}" != RELEASED ]; then
+        return 1
+    fi
     systemctl daemon-reload >> ${LOG} 2>&1 || return 1
     systemctl enable --now kura-key-service.socket >> ${LOG} 2>&1 || return 1
     systemctl enable --now kura-key-recovery.service >> ${LOG} 2>&1 || return 1
     if systemctl is-active --quiet kura-management-agent-v2.service; then
         systemctl start kura-snapshot-validation.socket >> "${LOG}" 2>&1 || return 1
     fi
-    python3 -I -B "${INSTALL_DIR}/kura/bin/kura_clock_setup.py" resume >> ${LOG} 2>&1 || return 1
-    python3 -I -B "${INSTALL_DIR}/kura/bin/kura_reboot_setup.py" resume >> ${LOG} 2>&1 || return 1
 
     #flush all cached filesystem to disk
     sync
