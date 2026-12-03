@@ -126,6 +126,7 @@ class KeyGenerationRecoveryTest {
         var activeOnly = CryptoServiceImpl.forSnapshotRecovery(active, false);
         byte[] xml = """
                 <esf:configurations xmlns:esf="http://eurotech.com/esf/2.0" passwordEncoding="BASE64_LOGICAL_V1">
+                  <esf:configuration pid="empty"/>
                   <esf:configuration pid="test">
                     <esf:properties>
                       <esf:property name="password" type="Password" encrypted="true"><esf:value>S1VSQTIuYmxhaA==</esf:value></esf:property>
@@ -136,6 +137,11 @@ class KeyGenerationRecoveryTest {
         var wrapped = SnapshotRewrap.rewrap(encrypted(old, xml), current, sha(active));
         assertArrayEquals(xml, plaintext(activeOnly, wrapped));
         assertArrayEquals(wrapped, SnapshotRewrap.rewrap(wrapped, current, sha(active)));
+        byte[] duplicateProperties = new String(xml, StandardCharsets.UTF_8)
+                .replace("<esf:configuration pid=\"empty\"/>",
+                        "<esf:configuration pid=\"empty\"><esf:properties/><esf:properties/></esf:configuration>")
+                .getBytes(StandardCharsets.UTF_8);
+        assertThrows(Exception.class, () -> SnapshotRewrap.rewrap(encrypted(old, duplicateProperties), current, sha(active)));
         var corrupt = wrapped.clone();
         int separator = new String(corrupt, StandardCharsets.US_ASCII).indexOf('-');
         corrupt[separator + 1] = (byte) (corrupt[separator + 1] == 'A' ? 'B' : 'A');

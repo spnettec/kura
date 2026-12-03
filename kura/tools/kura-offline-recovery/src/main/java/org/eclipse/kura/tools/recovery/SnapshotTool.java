@@ -276,6 +276,10 @@ public final class SnapshotTool {
             String pid = configuration.getAttribute("pid");
             require(!pid.isBlank() && pid.length() <= 1024 && pids.add(pid) && ++result.configurations <= 4096);
             List<Element> groups = children(configuration);
+            // The runtime marshaller can omit properties for an empty configuration.
+            if (rewrapPrefix != null && groups.isEmpty()) {
+                continue;
+            }
             require(groups.size() == 1);
             Element properties = groups.getFirst();
             element(properties, "properties", Set.of(), rewrapPrefix != null);
