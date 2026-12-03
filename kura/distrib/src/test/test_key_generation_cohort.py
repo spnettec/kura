@@ -22,6 +22,8 @@ import kura_key_service_lifecycle as lifecycle
 import kura_key_service as service
 
 CONFIG = None
+WRITER_BOOTSTRAP_PREDECESSOR = '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2'
+WRITER_BOOTSTRAP_SUCCESSOR = '75c499643ffc7d85f6e7658895fe0b0a5e9417b9a5ce0d47d875b13fff984cdd'
 
 
 class GenerationPackageTest(unittest.TestCase):
@@ -313,26 +315,31 @@ class GenerationPackageTest(unittest.TestCase):
 
     def test_reviewed_writer_bootstrap_service_accepts_only_the_exact_supplied_manifest(self):
         service_path = 'bin/kura_key_service.py'
-        self.assertEqual('75c499643ffc7d85f6e7658895fe0b0a5e9417b9a5ce0d47d875b13fff984cdd',
-                         self.manifest['files'][service_path])
-        prior = json.loads(json.dumps(self.manifest))
-        prior['files'][service_path] = '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2'
+        candidate = json.loads(json.dumps(self.manifest))
+        candidate['files'][service_path] = WRITER_BOOTSTRAP_SUCCESSOR
+        prior = json.loads(json.dumps(candidate))
+        prior['files'][service_path] = WRITER_BOOTSTRAP_PREDECESSOR
         path = self.root / 'published-predecessor.json'
         original = service.encode(prior)
         path.write_bytes(original)
-        self.builder.bind_published_predecessors(self.manifest, (path,))
+        self.builder.bind_published_predecessors(candidate, (path,))
         self.assertEqual([hashlib.sha256(original).hexdigest()],
-                         self.generation['publishedPredecessorManifestSha256s'])
+                         candidate['generation']['publishedPredecessorManifestSha256s'])
         self.assertEqual(original, path.read_bytes())
+
+        current_predecessor = self.root / 'published-current-predecessor.json'
+        current = service.encode(self.manifest)
+        current_predecessor.write_bytes(current)
+        self.builder.bind_published_predecessors(self.manifest, (current_predecessor,))
         self.save_manifest()
         binding = self.policy.generation_assets()
-        self.assertEqual(self.generation['publishedPredecessorManifestSha256s'],
+        self.assertEqual([hashlib.sha256(current).hexdigest()],
                          binding['publishedPredecessorManifestSha256s'])
 
     def test_unknown_service_sources_and_reverse_bootstrap_transition_are_refused(self):
         service_path = 'bin/kura_key_service.py'
-        old = '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2'
-        new = self.manifest['files'][service_path]
+        old = WRITER_BOOTSTRAP_PREDECESSOR
+        new = WRITER_BOOTSTRAP_SUCCESSOR
         for incoming, previous in ((new, '0' * 64), ('1' * 64, old), (old, new)):
             with self.subTest(incoming=incoming, previous=previous):
                 candidate = json.loads(json.dumps(self.manifest))
@@ -350,8 +357,10 @@ class GenerationPackageTest(unittest.TestCase):
     def test_reviewed_service_does_not_admit_changed_readers_units_or_protocol(self):
         for kind in ('reader', 'unit', 'protocol'):
             with self.subTest(kind=kind):
-                prior = json.loads(json.dumps(self.manifest))
-                prior['files']['bin/kura_key_service.py'] = '9b2f1f00e89faf169a16d918a26697b6691f4904f98c1737f762e988215623f2'
+                candidate = json.loads(json.dumps(self.manifest))
+                candidate['files']['bin/kura_key_service.py'] = WRITER_BOOTSTRAP_SUCCESSOR
+                prior = json.loads(json.dumps(candidate))
+                prior['files']['bin/kura_key_service.py'] = WRITER_BOOTSTRAP_PREDECESSOR
                 if kind == 'reader':
                     relative = prior['generation']['readers']['crypto']
                     prior['generation']['files'][relative] = '0' * 64
@@ -362,7 +371,6 @@ class GenerationPackageTest(unittest.TestCase):
                 path = self.root / 'changed-boot-contract.json'
                 original = service.encode(prior)
                 path.write_bytes(original)
-                candidate = json.loads(json.dumps(self.manifest))
                 with self.assertRaises(RuntimeError):
                     self.builder.bind_published_predecessors(candidate, (path,))
                 self.assertNotIn('publishedPredecessorManifestSha256s', candidate['generation'])
