@@ -261,6 +261,31 @@ class HandoffCapacityTest(unittest.TestCase):
         request = dict(self.request,**{key:str(uuid.uuid4()) for key in ('handoffId','publicationId','startOperationId')})
         self.rejected(self.frame(request)); self.assertEqual(32,len(list((self.manager.state/'handoffs').iterdir())))
 
+    def test_full_authority_table_records_a_closed_gwt_request_without_issuing_credentials(self):
+        self.create()
+        for _ in range(31):
+            self.clone_historical_grant()
+        request = dict(self.request, **{key:str(uuid.uuid4()) for key in
+            ('handoffId', 'publicationId', 'startOperationId')})
+        frame = self.frame(dict(schema=1, action='gwt-bound-request', binding={}, request=request), source='gwt')
+        before = self.fixture.snapshot()
+        with patch.object(self.manager, 'unwrap_gwt_request', return_value=request):
+            refused = self.reserve(frame)
+            self.assertEqual('NOT_ADMITTED', refused['state'])
+            self.assertFalse(refused['newlyReserved'])
+            self.reset_coordinator()
+            self.assertEqual(refused, self.reserve(frame))
+            self.fixture.refused('UNRESOLVED_OPERATION', lambda:self.coordinator.execute(
+                dict(frame, action='sender-command'), os.getpid(), 42, 1001, 42,
+                lambda _:self.fail('Denied request reached the native writer')))
+            self.fixture.refused('CONFLICT', lambda:self.reserve(dict(frame, admissionId=str(uuid.uuid4()))))
+        after = self.fixture.snapshot()
+        self.assertEqual(before, {path:after[path] for path in before})
+        added, = set(after) - set(before)
+        self.assertEqual('sender-admissions/' + frame['admissionId'] + '.json',
+            str(Path(added).relative_to(self.manager.state.relative_to(self.fixture.root))))
+        self.assertEqual(0,self.fixture.count_stops())
+
     def test_old_missing_grant_intake_keeps_anonymous_promises_and_is_not_closed_by_reads(self):
         self.fill_shared(253); self.fill_native(254); frame = self.frame(self.request); self.reserve(frame)
         self.coordinator.write(dict(self.coordinator.load(frame['admissionId']),state='INTAKE')); self.reset_coordinator()

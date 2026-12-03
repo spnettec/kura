@@ -473,7 +473,17 @@ class SenderAdmissions:
                 namespaceSha256=request['namespaceSha256'], owner=owner, requestTag=tag, target=target,
                 parentAdmissionId=parent, state='NOT_ADMITTED' if denied else 'RESERVED')
             with self.manager.lock(self.manager.state/'admission.lock', False):
-                self.require_capacity(admission=value)
+                try:
+                    self.require_capacity(admission=value)
+                except Failure as failure:
+                    if failure.reason != 'CAPACITY' or denied or request['source'] != 'gwt' or target['directory'] != 'handoffs':
+                        raise
+                    # Record a terminal denial when its journal still has room.
+                    # It fences the original ID without counting a promised grant.
+                    self.require_no_native(target['operationId'])
+                    denied = True
+                    value['state'] = 'NOT_ADMITTED'
+                    self.require_capacity(admission=value)
                 return self.view(self.write(value, create=True), fresh=not denied)
 
     def read(self, request, pid, uid, daemon, recovery, *, close=False):
