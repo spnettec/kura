@@ -381,6 +381,7 @@ except OSError:
                     bundles = (directory / 'config.ini').read_text()
                     self.assertNotIn('/position/', bundles)
                     self.assertNotIn('/firewall/', bundles)
+                    self.assertNotIn('kura-siblings-', bundles)
                     self.assertIn('/wire-test/4s/shared.jar', bundles)
                     self.assertIn('/manual/4s/site.jar', bundles)
 

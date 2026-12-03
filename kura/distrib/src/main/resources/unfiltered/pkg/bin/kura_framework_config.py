@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 
 
@@ -43,6 +44,31 @@ def pending_siblings(packages):
                   for package, (status, _) in packages.items()
                   if package not in ('kura-core', 'kura-management-agent')
                   and status != 'installed')
+
+
+def generate_bundle_list(home, packages):
+    siblings = home / 'siblings'
+    command = [home / 'bin/gen_config_ini.sh', os.devnull, home / 'plugins']
+    pending = set(pending_siblings(packages))
+    if not pending or not siblings.is_dir():
+        return subprocess.check_output([*command, siblings])
+
+    # Keep the independently paired loader byte-identical. Its candidates must
+    # be filtered before it applies the installed registry order and deduplicates.
+    physical = siblings.resolve()
+    with tempfile.TemporaryDirectory(prefix='kura-siblings-') as staged:
+        view = Path(staged).resolve()
+        for path in physical.iterdir():
+            if not path.is_dir():
+                continue
+            if path.name in pending:
+                print(f"Debian sibling '{path.name}' is not configured; deferring its bundles", file=sys.stderr)
+            else:
+                (view / path.name).symlink_to(path, target_is_directory=True)
+        configured = subprocess.check_output([*command, view])
+        reference = rb'reference\:file\:'
+        return configured.replace(reference + os.fsencode(view) + b'/',
+                                  reference + os.fsencode(physical) + b'/')
 
 
 def manifest_clauses(header):
@@ -166,12 +192,8 @@ def publish(home, directory):
                 with (home / 'framework/config.ini').open('rb') as template:
                     shutil.copyfileobj(template, output)
                 output.flush()
-                # The independently paired loader appends its normal bundle
-                # list. Template read errors above must reach the launcher.
                 package_states = native_package_states(home)
-                command = [home / 'bin/gen_config_ini.sh', os.devnull, home / 'plugins', home / 'siblings']
-                command.extend(pending_siblings(package_states))
-                configured = subprocess.run(command, stdout=subprocess.PIPE, check=True).stdout
+                configured = generate_bundle_list(home, package_states)
                 check_api_bundles(home, configured)
                 if recovery is not None:
                     marker = b'\nosgi.bundles='
