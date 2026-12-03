@@ -57,7 +57,7 @@ class SnapshotRewrapAgentTest(unittest.TestCase):
         binary = b'paired native program'
         unit_sha, binary_sha = (hashlib.sha256(raw).hexdigest() for raw in (unit, binary))
         for name, value in (
-            ('NATIVE_AGENT_UNIT_SHA', unit_sha), ('NATIVE_AGENT_PROGRAM_SHA', binary_sha),
+            ('NATIVE_AGENT_UNIT_SHA', unit_sha), ('NATIVE_AGENT_PROGRAM_SHAS', frozenset({binary_sha})),
         ):
             self.enterContext(patch.object(generation, name, value))
         self.enterContext(patch.object(generation.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=self.uid)))
@@ -151,6 +151,16 @@ class SnapshotRewrapAgentTest(unittest.TestCase):
         (self.proc / 'exe').unlink()
         (self.proc / 'exe').symlink_to(shadow)
         self.refused('AGENT_GENERATION_UNAVAILABLE', self.profile)
+
+    def test_another_approved_binary_does_not_match_the_installed_identity(self):
+        self.configure_agent()
+        original = next(iter(generation.NATIVE_AGENT_PROGRAM_SHAS))
+        other_binary = b'other approved release'
+        other = hashlib.sha256(other_binary).hexdigest()
+        with patch.object(generation, 'NATIVE_AGENT_PROGRAM_SHAS', frozenset({original, other})):
+            self.assertIn('agentState', self.profile())
+            self.path(generation.NATIVE_AGENT_PROGRAM).write_bytes(other_binary)
+            self.refused('AGENT_GENERATION_UNAVAILABLE', self.profile)
 
     def continuation(self, profile):
         rewrap = self.rewrap

@@ -48,7 +48,11 @@ NATIVE_AGENT_UNIT = '/usr/lib/systemd/system/' + NATIVE_AGENT
 NATIVE_AGENT_PROGRAM = '/usr/bin/yofc-management-agent'
 # The reviewed Agent release that takes system-change.lock for all recovery writers.
 NATIVE_AGENT_UNIT_SHA = '1292acb990bb33332a478e8ac48dcf1a7cf4efbb6b43bbb45e424fb6475363dc'
-NATIVE_AGENT_PROGRAM_SHA = 'c14ea7de8785e4c452ddaf91cec2aeeb8e4b6e42c5918d3827e8c99e17a358c6'
+NATIVE_AGENT_PROGRAM_SHAS = frozenset((
+    'c14ea7de8785e4c452ddaf91cec2aeeb8e4b6e42c5918d3827e8c99e17a358c6',
+    # 30d02f5, ARM64 native-nonroot-v1 from the paired R181 release.
+    '1558a0b91d29516e291aef30241acfd4888ef0d16f9aff4d18ad17fd22bc388e',
+))
 NATIVE_AGENT_CONFIG = '/etc/kura-management-agent-runtime'
 NATIVE_AGENT_IDENTITY = '/etc/kura-management-runtime/agent.json'
 NATIVE_AGENT_ADMIN = '/var/lib/kura-management-agent-admin'
@@ -1529,13 +1533,14 @@ class SnapshotRewrap(ProviderStoreRewrap):
             raise Failure('AGENT_GENERATION_UNAVAILABLE') from error
         account = pwd.getpwnam(NATIVE_AGENT_ACCOUNT)
         gid = grp.getgrnam(NATIVE_AGENT_GROUP).gr_gid
+        binary_sha = identity.get('binarySha256')
         require(all(type(identity.get(name)) is int for name in ('schemaVersion', 'uid', 'gid'))
                 and identity['schemaVersion'] == 1 and identity.get('profile') == 'native-nonroot-v1'
                 and identity.get('user') == NATIVE_AGENT_ACCOUNT
                 and identity['uid'] == account.pw_uid > 0 and identity['gid'] == gid > 0
                 and identity.get('stateDirectory') == NATIVE_AGENT_STATE
                 and identity.get('unitSha256') == NATIVE_AGENT_UNIT_SHA
-                and identity.get('binarySha256') == NATIVE_AGENT_PROGRAM_SHA,
+                and isinstance(binary_sha, str) and binary_sha in NATIVE_AGENT_PROGRAM_SHAS,
                 'AGENT_GENERATION_UNAVAILABLE')
         admin = path(NATIVE_AGENT_ADMIN)
         initialized = policy.read(admin / 'initialization.json', 8192)
@@ -1549,7 +1554,7 @@ class SnapshotRewrap(ProviderStoreRewrap):
         program = path(NATIVE_AGENT_PROGRAM)
         binary = program.lstat()
         require(hashlib.sha256(policy.read(program, 24 * 1024 * 1024, private=False)).hexdigest()
-                == NATIVE_AGENT_PROGRAM_SHA and os.path.samestat(binary, program.lstat()),
+                == binary_sha and os.path.samestat(binary, program.lstat()),
                 'AGENT_GENERATION_UNAVAILABLE')
         state_path = path(NATIVE_AGENT_STATE)
         state = self.agent_directory(state_path, account.pw_uid, gid)
