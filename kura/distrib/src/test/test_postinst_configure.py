@@ -622,6 +622,15 @@ class ConfigureTest(unittest.TestCase):
         copy = self.configure.copies['upgrade']
         copy.mkdir(mode=0o700)
         self.fixture.write(copy/'snapshot.xml', b'original')
+        secret = self.policy.read(self.policy.state / 'journal.key', limit=32)
+        capture = dict(schema=2, maintenanceId=self.fence['id'],
+                       root=self.configure.package_identity(self.policy.root),
+                       stage=self.configure.package_identity(copy))
+        capture['tag'] = hmac.new(secret, b'kura-core-preinst-capture-v1\0' + lifecycle.encoded(capture),
+                                  hashlib.sha256).hexdigest()
+        raw = lifecycle.encoded(capture)
+        self.policy.create(copy / '.capture.json', raw)
+        archived = self.stage / configure.UPGRADE_CAPTURE
         self.assertEqual(('NEW', 'upgrade'), self.configure.apply('begin'))
         self.install_steps()
         self.configure.apply('prepared')
@@ -638,7 +647,13 @@ class ConfigureTest(unittest.TestCase):
             self.configure.apply('ready')
         self.assertTrue(copy.is_dir())
         self.assertFalse((self.stage / 'ready.json').exists())
+        self.assertEqual(raw, archived.read_bytes())
         self.assertEqual(('PREPARED', 'upgrade'), self.controller().apply('resume'))
+        archived.write_bytes(b'{}')
+        with self.assertRaisesRegex(lifecycle.Refused, 'Archived upgrade capture differs'):
+            self.configure.apply('ready')
+        archived.write_bytes(raw)
+        identity = archived.stat()
         self.assertEqual(('READY', 'upgrade'), self.configure.apply('ready'))
         with patch.object(configure.shutil, 'rmtree', side_effect=InterruptedError), self.assertRaises(InterruptedError):
             self.configure.apply('retire-copy')
@@ -653,6 +668,8 @@ class ConfigureTest(unittest.TestCase):
         original.rename(retired)
         self.assertEqual(('READY', 'upgrade'), self.configure.apply('retire-copy'))
         self.assertFalse(retired.exists())
+        self.assertEqual(raw, archived.read_bytes())
+        self.assertTrue(os.path.samestat(identity, archived.stat()))
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux package uses atomic no-replace rename')
     def test_sibling_resume_ignores_partial_staging_and_preserves_an_unpacked_sibling(self):

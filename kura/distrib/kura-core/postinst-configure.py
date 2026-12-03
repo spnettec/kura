@@ -16,7 +16,8 @@ import types
 
 
 INSTALLER_STEPS = ('layout', 'brokers', 'runtime', 'https', 'ownership')
-CONFIGURE_FILES = {'intent.json', 'prepared.json', 'ready.json', 'configured.json',
+UPGRADE_CAPTURE = 'upgrade-capture.json'
+CONFIGURE_FILES = {'intent.json', 'prepared.json', 'ready.json', 'configured.json', UPGRADE_CAPTURE,
                    'layout-repair.json', 'issued-layout-handoff.json', 'issued-layout-verified.json',
                    'runtime-data-intent.json', 'runtime-data-handoff.json',
                    'retained-data-intent.json', 'retained-data-handoff.json'} | {
@@ -179,13 +180,15 @@ class Configure:
         return {key: value for key, value in self.binding.items() if key != 'schema'}
 
     def publish(self, directory, original, phase, recovery, secret):
-        destination = directory / f'{phase}.json'
+        self.publish_record(directory / f'{phase}.json', original, self.body(original, phase, recovery, secret))
+
+    def publish_record(self, destination, original, raw):
         self.api.require(not os.path.lexists(destination), 'Configure record already exists')
         with tempfile.TemporaryDirectory(prefix=f'.{original}-', dir=self.state) as pending:
             staged = Path(pending) / destination.name
-            self.policy.create(staged, self.body(original, phase, recovery, secret))
+            self.policy.create(staged, raw)
             os.rename(staged, destination)
-            self.policy.sync(directory)
+            self.policy.sync(destination.parent)
 
     def setup_state(self, directory, original, recovery, secret):
         completed = []
@@ -310,10 +313,12 @@ class Configure:
             require(pair(parked) == capture['holderIdentity'], 'Original retained holding directory changed')
         return capture, parked, tag
 
-    def upgrade_capture(self, original, copy, secret):
+    def upgrade_capture(self, original, copy, secret, *, raw=None):
         require = self.api.require
         identity = self.package_identity
-        capture = self.api.decode(self.policy.read(copy / '.capture.json', limit=4096))
+        if raw is None:
+            raw = self.policy.read(copy / '.capture.json', limit=4096)
+        capture = self.api.decode(raw)
         tag = capture.pop('tag')
         expected = hmac.new(secret, b'kura-core-preinst-capture-v1\0' + self.api.encoded(capture),
                             hashlib.sha256).hexdigest()
@@ -979,11 +984,19 @@ class Configure:
                     if mode == 'upgrade':
                         copy = self.copies[mode]
                         if os.path.lexists(copy / '.capture.json'):
-                            capture, _ = self.upgrade_capture(original, copy, secret)
+                            raw = policy.read(copy / '.capture.json', limit=4096)
+                            capture, _ = self.upgrade_capture(original, copy, secret, raw=raw)
                             if 'runtimeDataDirectory' in capture:
                                 require(os.path.lexists(directory / 'runtime-data-handoff.json'),
                                         'Original runtime data handoff is unresolved')
                                 self.restore_runtime_data(original, mode, secret)
+                            # Agent cold startup still needs the signed capture after staging is retired.
+                            archived = directory / UPGRADE_CAPTURE
+                            if os.path.lexists(archived):
+                                require(policy.read(archived, limit=4096) == raw,
+                                        'Archived upgrade capture differs from the original')
+                            else:
+                                self.publish_record(archived, original, raw)
                     if mode == 'reinstall':
                         history = self.removed_trees(original, self.copies[mode], secret)
                         if history is not None and 'runtimeDataDirectory' in history[0]:
