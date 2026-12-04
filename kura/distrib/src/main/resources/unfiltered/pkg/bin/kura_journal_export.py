@@ -47,6 +47,8 @@ NETWORKING_DROPIN = Path('/usr/lib/systemd/system/kura.service.d/kura-networking
 NETWORKING_SHAS = frozenset((
     'eb1079ba9bc662b196ef873cfc860cc1b53ab3b50813c2ee4437352c4cd65b18',
     '06589b8dede5926f63d760ec0a94a51aa6ef6ce6ddffee1c78dfcf978ec30473',
+    # R275: the Networking drop-in also orders the legacy firewall launcher before Kura.
+    'dd9d53c293cc833747dd454188c47e9b0f10a4eca0eb8ebc23c0025a6532a2bf',
 ))
 MAX_DATA = 32 * 1024 * 1024
 READ_TIME = 25
