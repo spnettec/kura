@@ -154,6 +154,45 @@ class ClockUnitPairingTest(unittest.TestCase):
             with self.assertRaisesRegex(broker.Refused, '^UNPAIRED_CODE$'):
                 broker.check_loaded_dropins(broker.CLOCK_SERVICE, str(dropin))
 
+    def test_broker_stays_within_the_cohort_read_limit(self):
+        # Policy.check() reads every cohort file through kura_clock_journal.read() with MAX_BYTES;
+        # one byte more makes the Core postinst refuse the whole layout with UNSAFE_STATE.
+        from kura_clock_journal import MAX_BYTES
+        source = Path(__file__).resolve().parents[2] / 'src/main/resources/unfiltered/pkg/bin/kura_clock_broker.py'
+        self.assertLessEqual(source.stat().st_size, MAX_BYTES)
+
+    def test_dhcp_privileges_dropins_are_paired_only_for_their_own_units(self):
+        source = Path(__file__).resolve().parents[2] / 'kura-core/src/main/resources/deb-config' / 'zzzz-kura-dhcp-no-new-privileges.conf'
+        data = source.read_bytes()
+        self.assertEqual(data, broker.CLOCK_PRIVILEGES_SETTINGS)
+        self.assertEqual(set(broker.PRIVILEGES_DROPINS), {broker.CLOCK_SERVICE, 'kura-dhcp.service',
+                                                         'kura-dhcp-service@.service'})
+        with mock.patch.object(broker, 'unit_directory_present', return_value=True), \
+                mock.patch.object(broker, 'public_file', return_value=data) as read, \
+                mock.patch.object(broker, 'check_container_adapter') as container:
+            for unit, dropin in broker.PRIVILEGES_DROPINS.items():
+                if unit == broker.CLOCK_SERVICE:
+                    continue
+                # The worker runs as a template instance; its drop-in path is the template's.
+                broker.check_loaded_dropins(unit.replace('@.', '@3-18873-999.'),
+                                            f'/usr/lib/systemd/system/{dropin}')
+                for root in broker.VENDOR_UNIT_ROOTS:
+                    path = root / dropin
+                    broker.check_loaded_dropins(unit, str(path))
+                    broker.check_loaded_dropins(unit, f'{broker.CONTAINER_ADAPTER} {path}')
+                    read.assert_called_with(path, 4096)
+                    container.assert_called_with(broker.CONTAINER_ADAPTER, 'UNPAIRED_CODE')
+                    with self.assertRaisesRegex(broker.Refused, '^UNPAIRED_CODE$'):
+                        broker.check_loaded_dropins(broker.CLOCK_SERVICE, str(path))
+                        broker.check_loaded_dropins('kura-dhcp-service@.service' if unit == 'kura-dhcp.service'
+                                                    else 'kura-dhcp.service', str(path))
+                    with self.assertRaisesRegex(broker.Refused, '^UNPAIRED_CODE$'):
+                        broker.check_loaded_dropins(unit, f'{path} {broker.CONTAINER_ADAPTER}')
+            read.return_value = data + b'User=root\n'
+            with self.assertRaisesRegex(broker.Refused, '^UNPAIRED_CODE$'):
+                broker.check_loaded_dropins('kura-dhcp.service',
+                                            f'/usr/lib/systemd/system/{broker.PRIVILEGES_DROPINS["kura-dhcp.service"]}')
+
     def test_unit_load_path_accepts_only_the_fixed_clock_privileges_file(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -95,7 +95,8 @@ VENDOR_UNIT_ROOTS = (Path('/lib/systemd/system'), Path('/usr/lib/systemd/system'
 CONTAINER_ADAPTER = Path('/run/systemd/system/service.d/zzz-lxc-service.conf')
 CONTAINER_ADAPTER_SHA256 = '95efa48563a96a16697137c70e6f80af7c85acf231d29461624b54a589afbfbd'
 CLOCK_SERVICE = 'kura-clock-broker.service'
-CLOCK_PRIVILEGES_DROPIN = Path(CLOCK_SERVICE + '.d/zzzz-kura-clock-no-new-privileges.conf')
+PRIVILEGES_DROPINS = {u: Path(u + '.d/zzzz-kura-' + k + '-no-new-privileges.conf') for u, k in {CLOCK_SERVICE: 'clock', 'kura-dhcp.service': 'dhcp', 'kura-dhcp-service@.service': 'dhcp'}.items()}
+CLOCK_PRIVILEGES_DROPIN = PRIVILEGES_DROPINS[CLOCK_SERVICE]
 CLOCK_PRIVILEGES_SETTINGS = b'[Service]\nNoNewPrivileges=yes\n'
 WRITE_ACTIONS = {phase + '-' + suffix: (phase, name)
                  for name, (suffix, _, _) in OPERATIONS.items() for phase in ('prepare', 'commit')}
@@ -257,8 +258,8 @@ def check_container_adapter(path, reason='UNPAIRED_CODE'):
     require(result.returncode == 0 and result.stdout.strip() == b'lxc', reason)
 
 
-def check_clock_privileges_dropin(path, reason):
-    require(path in {root / CLOCK_PRIVILEGES_DROPIN for root in VENDOR_UNIT_ROOTS}, reason)
+def check_clock_privileges_dropin(path, reason, unit=CLOCK_SERVICE):
+    require(path in {root / PRIVILEGES_DROPINS[unit] for root in VENDOR_UNIT_ROOTS}, reason)
     try:
         require(unit_directory_present(path.parent), reason)
         require(public_file(path, 4096) == CLOCK_PRIVILEGES_SETTINGS, reason)
@@ -268,9 +269,9 @@ def check_clock_privileges_dropin(path, reason):
 
 def check_loaded_dropins(unit, raw, reason='UNPAIRED_CODE'):
     paths = raw.split()
-    privileges_paths = {str(root / CLOCK_PRIVILEGES_DROPIN) for root in VENDOR_UNIT_ROOTS}
-    if unit == CLOCK_SERVICE and paths and paths[-1] in privileges_paths:
-        check_clock_privileges_dropin(Path(paths.pop()), reason)
+    template = unit.split('@')[0] + '@.service' if '@' in unit else unit
+    if template in PRIVILEGES_DROPINS and paths and paths[-1] in {str(r / PRIVILEGES_DROPINS[template]) for r in VENDOR_UNIT_ROOTS}:
+        check_clock_privileges_dropin(Path(paths.pop()), reason, template)
     if paths:
         require(unit.endswith('.service') and paths == [str(CONTAINER_ADAPTER)], reason)
         check_container_adapter(CONTAINER_ADAPTER, reason)
