@@ -34,7 +34,12 @@ GENERATION_FORMAT = "yofc-kura-gateway-key-generations-v1"
 GENERATION_DROPIN = "/etc/systemd/system/kura.service.d/40-kura-key-generations.conf"
 GENERATION_TEMPLATE = "share/key-management/key-generations.conf"
 NETWORKING_DROPIN = "/usr/lib/systemd/system/kura.service.d/kura-networking.conf"
-NETWORKING_DEPENDENCIES_SHA = "06589b8dede5926f63d760ec0a94a51aa6ef6ce6ddffee1c78dfcf978ec30473"
+# Reviewed vendor copies of the Networking dependency drop-in: the original declaration and
+# the R275 successor that also orders the legacy firewall launcher before every Kura start.
+NETWORKING_DEPENDENCIES_SHAS = frozenset((
+    "06589b8dede5926f63d760ec0a94a51aa6ef6ce6ddffee1c78dfcf978ec30473",
+    "dd9d53c293cc833747dd454188c47e9b0f10a4eca0eb8ebc23c0025a6532a2bf",
+))
 RING_MAGIC = b"YOFC-KURA-KEYRING-v1\n"
 LIFECYCLE_SOURCE_LIMIT = 160 * 1024
 JOURNAL_SOURCE_LIMIT = 128 * 1024
@@ -480,7 +485,7 @@ class Store:
             require(stat.S_ISDIR(metadata.st_mode) and metadata.st_uid == self.owner
                     and not metadata.st_mode & 0o022, "Unsafe Networking drop-in directory")
         raw = self.read(vendor, limit=4096)
-        require(hashlib.sha256(raw).hexdigest() == NETWORKING_DEPENDENCIES_SHA,
+        require(hashlib.sha256(raw).hexdigest() in NETWORKING_DEPENDENCIES_SHAS,
                 "Unexpected Networking drop-in for published credentials")
 
     def dropins_safe(self, published=False):

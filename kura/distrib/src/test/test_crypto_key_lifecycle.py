@@ -276,6 +276,18 @@ class EncryptionKeyLifecycleTests(unittest.TestCase):
         with self.assertRaisesRegex(policy.Refused, "Unsafe key-policy file"):
             self.store.dropins_safe(published=True)
 
+    def test_published_keys_accept_the_reviewed_firewall_ordered_networking_drop_in(self):
+        # R291: the Networking successor also orders the legacy firewall launcher before Kura.
+        dependencies = ("[Unit]\nWants=NetworkManager.service ModemManager.service firewall.service\n"
+                        "After=NetworkManager.service ModemManager.service firewall.service\n")
+        vendor = self.put(policy.NETWORKING_DROPIN, dependencies, 0o644)
+        self.store.path("/lib").symlink_to("usr/lib")
+        self.store.dropins_safe(published=True)
+        self.store.stable()
+        vendor.write_text(dependencies + "[Unit]\nWants=site.service\n")
+        with self.assertRaisesRegex(policy.Refused, "Unexpected Networking drop-in"):
+            self.store.dropins_safe(published=True)
+
     def test_retained_key_archive_can_recover_without_any_new_key(self):
         self.store.prepare("install")
         value = self.key.read_bytes()

@@ -37,7 +37,12 @@ GENERATION_DROPIN = KEY_DROPINS / '40-kura-key-generations.conf'
 GENERATION_SHA = '1bd470f1d538623fb3c02201a52feb21f25b57e49bb7c2e7d45b8511802adb45'
 NETWORKING_DROPIN = Path('/usr/lib/systemd/system/kura.service.d/kura-networking.conf')
 NETWORKING_TEMPLATE = HOME / 'libexec/addons/networking/kura-networking.conf'
-NETWORKING_SHA256 = '06589b8dede5926f63d760ec0a94a51aa6ef6ce6ddffee1c78dfcf978ec30473'
+# Reviewed vendor templates: the original dependencies and the R275 successor that
+# also orders the legacy firewall launcher before every Kura start.
+NETWORKING_SHAS = frozenset((
+    '06589b8dede5926f63d760ec0a94a51aa6ef6ce6ddffee1c78dfcf978ec30473',
+    'dd9d53c293cc833747dd454188c47e9b0f10a4eca0eb8ebc23c0025a6532a2bf',
+))
 UNITS = ('kura-reboot-broker.service', 'kura-reboot-broker.socket', MAIN_UNIT)
 UNIT_PROPERTIES = ('Id', 'Names', 'LoadState', 'FragmentPath', 'SourcePath', 'DropInPaths',
                    'NeedDaemonReload', 'Transient')
@@ -109,7 +114,7 @@ def check_networking_dropin(path):
         installed = public_file(path, 4096)
     except (OSError, Refused) as error:
         raise Refused('UNPAIRED_UNIT') from error
-    require(file_hash(template) == NETWORKING_SHA256 and installed == template, 'UNPAIRED_UNIT')
+    require(file_hash(template) in NETWORKING_SHAS and installed == template, 'UNPAIRED_UNIT')
 
 
 def verify_generation_dropin(reason='UNPAIRED_UNIT'):

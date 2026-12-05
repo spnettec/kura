@@ -162,7 +162,15 @@ class PackagePairingTest(unittest.TestCase):
         vendor = self.home / 'vendor'
         target = vendor / 'kura.service.d/kura-networking.conf'
         target.parent.mkdir(parents=True)
-        raw = b'[Unit]\nWants=NetworkManager.service ModemManager.service\nAfter=NetworkManager.service ModemManager.service\n'
+        # R291: both reviewed vendor templates pair, the original dependencies and
+        # the successor that also orders the legacy firewall launcher before Kura.
+        for raw in (b'[Unit]\nWants=NetworkManager.service ModemManager.service\n'
+                    b'After=NetworkManager.service ModemManager.service\n',
+                    b'[Unit]\nWants=NetworkManager.service ModemManager.service firewall.service\n'
+                    b'After=NetworkManager.service ModemManager.service firewall.service\n'):
+            self.assert_pairing(vendor, target, raw)
+
+    def assert_pairing(self, vendor, target, raw):
         target.write_bytes(raw)
         template = self.home / 'libexec/kura-networking.conf'
         template.write_bytes(raw)
@@ -184,6 +192,7 @@ class PackagePairingTest(unittest.TestCase):
             (target.parent / 'site.conf').write_bytes(b'[Unit]\n')
             with self.assertRaisesRegex(Refused, '^UNPAIRED_UNIT$'):
                 broker.verify_unit_sources()
+            (target.parent / 'site.conf').unlink()
 
     def test_authority_marker_pins_original_account_ids(self):
         marker = dict(schema=1, namespace='0101db50-edc1-4ea5-a461-28dcb898e596', callerUid=997, callerGid=991)
