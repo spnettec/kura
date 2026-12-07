@@ -29,12 +29,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 import org.eclipse.kura.KuraErrorCode;
 import org.eclipse.kura.KuraException;
+import org.eclipse.kura.configuration.ComponentConfiguration;
 import org.eclipse.kura.configuration.ConfigurationService;
+import org.eclipse.kura.configuration.metatype.OCD;
 import org.eclipse.kura.crypto.CryptoService;
 import org.eclipse.kura.identity.IdentityService;
 import org.eclipse.kura.identity.Permission;
@@ -275,5 +279,24 @@ public class ConfigurationRestServiceUserStoreModificationTest {
         this.service.setCryptoService(mock(CryptoService.class));
         this.service.setConfigurationService(this.configurationService);
         this.service.setIdentityService(this.identityService);
+        // Every pid of these scenarios is a defined, tracked component; the resource refuses a pid without a
+        // definition before anything is dispatched.
+        try {
+            when(this.configurationService.getComponentConfiguration(anyString())).thenAnswer(invocation -> {
+                final String pid = invocation.getArgument(0);
+                return new ComponentConfiguration() {
+                    @Override
+                    public String getPid() { return pid; }
+                    @Override
+                    public OCD getDefinition() { return mock(OCD.class); }
+                    @Override
+                    public OCD getLocalizedDefinition(final String locale) { return getDefinition(); }
+                    @Override
+                    public Map<String, Object> getConfigurationProperties() { return new HashMap<>(); }
+                };
+            });
+        } catch (final KuraException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

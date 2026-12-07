@@ -51,6 +51,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Function;
@@ -712,7 +713,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         withProviderValidation(submissions, 0, () -> {
             for (String pid : pending.keySet()) { this.revisionAdmissions.merge(pid, 1L, Long::sum); }
             try (var dispatch = beginDispatch("batch", pending.keySet())) {
-                updateConfigurations(submissions, true); completeDispatch(dispatch);
+                internallyAdmitted(() -> { updateConfigurations(submissions, true); completeDispatch(dispatch); });
             } catch (KuraException | RuntimeException e) {
                 this.revisionUncertain.addAll(pending.keySet());
                 // A rejection coming back from a dispatched writer cannot be advertised
@@ -878,7 +879,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     // set. A deletion-only plan must persist that empty state too.
                     snapshot();
                 } else {
-                    updateConfigurations(submissions, true);
+                    internallyAdmitted(() -> updateConfigurations(submissions, true));
                 }
                 completeDispatch(dispatch);
             } catch (KuraException | RuntimeException e) {
@@ -1224,8 +1225,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     }
 
     @Override
-    public synchronized void updateConfiguration(String pidToUpdate, Map<String, Object> propertiesToUpdate,
-            boolean takeSnapshot) throws KuraException { // don't call this method internally
+    public void updateConfiguration(String pidToUpdate, Map<String, Object> propertiesToUpdate, boolean takeSnapshot)
+            throws KuraException { // don't call this method internally
         List<ComponentConfiguration> configs = new ArrayList<>();
         ComponentConfigurationImpl cci = new ComponentConfigurationImpl(pidToUpdate, null, propertiesToUpdate);
         configs.add(cci);
@@ -1238,9 +1239,124 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         updateConfigurations(configsToUpdate, true);
     }
 
+    private boolean updateAdmittedInternally;
+
+    private void internallyAdmitted(AdmittedUpdate update) throws KuraException {
+        boolean before = this.updateAdmittedInternally;
+        this.updateAdmittedInternally = true;
+        try {
+            update.run();
+        } finally {
+            this.updateAdmittedInternally = before;
+        }
+    }
+
+    private interface AdmittedUpdate {
+        void run() throws KuraException;
+    }
+
     @Override
-    public synchronized void updateConfigurations(List<ComponentConfiguration> configsToUpdate, boolean takeSnapshot)
+    public void updateConfigurations(List<ComponentConfiguration> configsToUpdate, boolean takeSnapshot)
             throws KuraException {
+        requireOrdinaryWrite(); // a blocked controlled recovery answers before any argument is examined
+        if (!this.updateAdmittedInternally) {
+            requireDefinitions(configsToUpdate);
+        }
+        // Not synchronized as a whole on purpose: the dispatch holds the service lock, the uptake wait below does
+        // not, so that the component which receives the update may call back into this service meanwhile.
+        Map<String, Map<String, Object>> submitted = new HashMap<>();
+        for (ComponentConfiguration config : configsToUpdate) {
+            if (config != null && config.getConfigurationProperties() != null) {
+                submitted.put(config.getPid(), config.getConfigurationProperties());
+            }
+        }
+        List<ComponentConfiguration> applied = new ArrayList<>();
+        dispatchUpdate(configsToUpdate, takeSnapshot, applied);
+        if (this.updateAdmittedInternally) {
+            return; // the conditional and plan writers reconcile their own outcomes
+        }
+        for (ComponentConfiguration merged : applied) {
+            awaitUptake(merged.getPid(), merged.getConfigurationProperties(), submitted.get(merged.getPid()));
+        }
+    }
+
+    // A self-configuring component reads its configuration back from its own last updated() call. Config Admin
+    // delivers that call asynchronously, so for a moment a GET returned the values from before the PUT (R337:
+    // 0.5-1 s; a read-modify-write inside the window reverted the submitted change). The writer now waits,
+    // outside the service lock, until the component reports the submitted keys or for at most two seconds.
+    void awaitUptake(String pid, Map<String, Object> merged, Map<String, Object> submitted) {
+        if (submitted == null || merged == null || !servedByActivatedComponent(pid)) {
+            return;
+        }
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2000);
+        do {
+            try {
+                ComponentConfiguration view = selfView(pid);
+                if (view != null && view.getConfigurationProperties() != null && hasUptake(merged, submitted,
+                        view.getConfigurationProperties())) {
+                    return;
+                }
+            } catch (KuraException | RuntimeException unavailable) {
+                return; // the view cannot be read here: no wait, nothing is reported
+            }
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        } while (System.nanoTime() < deadline);
+    }
+
+    ComponentConfiguration selfView(String pid) throws KuraException {
+        return getSelfConfiguringComponentConfiguration(pid);
+    }
+
+    private static boolean hasUptake(Map<String, Object> merged, Map<String, Object> submitted,
+            Map<String, Object> view) {
+        for (String key : submitted.keySet()) {
+            if (!ConfigurationRevision.sameValue(merged.get(key), view.get(key))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // An update that names a pid nobody provides a definition for used to be accepted and then silently
+    // ignored (HTTP 200, nothing applied). It is refused now; the snapshot restore at start-up does not
+    // come this way and still tolerates pids of components that are not installed.
+    Tocd definitionForUpdate(String pid, Map<String, Object> properties) {
+        Tocd ocd = getOCDForPid(pid);
+        if (ocd == null && properties != null) {
+            Object factory = properties.get(ConfigurationAdmin.SERVICE_FACTORYPID);
+            if (factory instanceof String factoryPid) {
+                ocd = this.ocds.get(factoryPid);
+            }
+        }
+        return ocd;
+    }
+
+    boolean servedByActivatedComponent(String pid) {
+        return this.allActivatedPids.contains(pid) || this.activatedSelfConfigComponents.contains(pid);
+    }
+
+    void requireDefinitions(List<ComponentConfiguration> configsToUpdate) throws KuraException {
+        for (ComponentConfiguration config : configsToUpdate) {
+            if (config == null || this.externalConfigurations.owns(config.getPid())) {
+                continue;
+            }
+            // An activated component receives the update through Config Admin even without a metatype
+            // definition; only a pid that nobody provides and no live component serves is refused.
+            String pid = config.getPid();
+            if (definitionForUpdate(pid, config.getConfigurationProperties()) == null && !servedByActivatedComponent(pid)) {
+                // NOT_FOUND; the REST resource names the pid in its response.
+                throw new KuraException(KuraErrorCode.NOT_FOUND);
+            }
+        }
+    }
+
+    private synchronized void dispatchUpdate(List<ComponentConfiguration> configsToUpdate, boolean takeSnapshot,
+            List<ComponentConfiguration> applied) throws KuraException {
         requireOrdinaryWrite(); // don't call this method internally
         this.externalConfigurations.validate(configsToUpdate, ChangeSource.CONFIGURATION_UPDATE);
         withProviderValidation(configsToUpdate, 0, () -> {
@@ -1254,7 +1370,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 ComponentUtil.encryptConfigurationProperties(properties, this.cryptoService);
                 encryptedUpdates.add(new ConfigurationUpdate(config, properties));
             }
-            updateConfigurationsInternal(encryptedUpdates, takeSnapshot);
+            updateConfigurationsInternal(encryptedUpdates, takeSnapshot, applied);
             // An explicit legacy update may supersede a submitted conditional update.
             for (ComponentConfiguration config : configsToUpdate) {
                 if (config != null) {
@@ -1909,7 +2025,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     // ----------------------------------------------------------------
 
     private synchronized void updateConfigurationsInternal(List<ComponentConfiguration> configsToUpdate,
-            boolean takeSnapshot) throws KuraException {
+            boolean takeSnapshot, List<ComponentConfiguration> applied) throws KuraException {
         boolean snapshotOnConfirmation = false;
         List<Throwable> causes = new ArrayList<>();
 
@@ -1926,6 +2042,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     try {
                         updateConfigurationInternal(config.getPid(), config.getConfigurationProperties(),
                                 snapshotOnConfirmation);
+                        if (this.activatedSelfConfigComponents.contains(config.getPid())) {
+                            applied.add(config);
+                        }
                     } catch (KuraException e) {
                         logger.warn("Error during updateConfigurations for component " + config.getPid(), e);
                         causes.add(e);

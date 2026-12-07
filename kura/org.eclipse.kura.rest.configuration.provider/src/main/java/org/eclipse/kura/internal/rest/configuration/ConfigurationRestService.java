@@ -488,6 +488,19 @@ public class ConfigurationRestService {
             requireAdmin(requestContext, "update the user store configuration");
         }
 
+        // A pid that no bundle provides a definition for and no live component serves is refused before
+        // anything is applied (NOT_FOUND), instead of being accepted and silently ignored.
+        try {
+            for (ComponentConfigurationDTO ccr : request.getComponentConfigurations()) {
+                if (!hasUpdateTarget(ccr)) {
+                    throw DefaultExceptionHandler.buildWebApplicationException(Status.NOT_FOUND,
+                            "No configuration definition for pid " + ccr.getPid() + "; nothing was updated");
+                }
+            }
+        } catch (KuraException e) {
+            throw DefaultExceptionHandler.toWebApplicationException(e);
+        }
+
         final FailureHandler handler = new FailureHandler();
 
         for (ComponentConfigurationDTO ccr : request.getComponentConfigurations()) {
@@ -495,7 +508,17 @@ public class ConfigurationRestService {
             handler.runFallibleSubtask("update:" + ccr.getPid(), () -> {
                 final Map<String, Object> configurationProperties = DTOUtil
                         .dtosToConfigurationProperties(ccr.getProperties());
-                this.configurationService.updateConfiguration(ccr.getPid(), configurationProperties, false);
+                try {
+                    this.configurationService.updateConfiguration(ccr.getPid(), configurationProperties, false);
+                } catch (KuraException e) {
+                    // A tracked pid whose definition is gone (an instance of an uninstalled package) is
+                    // refused by the service itself; name it instead of reporting an internal failure.
+                    if (e.getCode() == KuraErrorCode.NOT_FOUND) {
+                        throw DefaultExceptionHandler.buildWebApplicationException(Status.NOT_FOUND,
+                                "No configuration definition for pid " + ccr.getPid() + "; nothing was updated");
+                    }
+                    throw e;
+                }
             });
         }
 
@@ -505,6 +528,21 @@ public class ConfigurationRestService {
 
         handler.checkStatus();
         return Response.ok().build();
+    }
+
+    private boolean hasUpdateTarget(ComponentConfigurationDTO ccr) throws KuraException {
+        ComponentConfiguration current = this.configurationService.getComponentConfiguration(ccr.getPid());
+        if (current != null && current.getDefinition() != null) {
+            return true;
+        }
+        if (current != null) {
+            // A tracked pid without a registered definition: the configuration service decides (an activated
+            // component still receives the update) and answers NOT_FOUND when nobody serves it.
+            return true;
+        }
+        Object factory = DTOUtil.dtosToConfigurationProperties(ccr.getProperties())
+                .get(ConfigurationAdmin.SERVICE_FACTORYPID);
+        return factory instanceof String && this.configurationService.getFactoryComponentPids().contains(factory);
     }
 
     /**
