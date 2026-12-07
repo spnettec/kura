@@ -24,6 +24,7 @@ import org.eclipse.kura.core.configuration.util.ComponentUtil;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.BundleEvent;
+import org.osgi.framework.SynchronousBundleListener;
 import org.osgi.framework.Constants;
 import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.ServiceReference;
@@ -43,6 +44,9 @@ public class ComponentMetaTypeBundleTracker extends BundleTracker<Bundle> {
     private final ConfigurationServiceImpl configuration;
     private final Map<ServiceReference<Object>, Entry> entries = new ConcurrentHashMap<>();
     private final Set<Bundle> pending = ConcurrentHashMap.newKeySet();
+    /** Bundles whose definitions were registered while they were waiting in STARTING (lazy activation). */
+    private final Set<Bundle> waitingLazy = ConcurrentHashMap.newKeySet();
+    private final SynchronousBundleListener waitingLazyListener;
     private final AtomicBoolean scheduled = new AtomicBoolean();
     private final ExecutorService refresh = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "kura-metatype-refresh"); thread.setDaemon(true); return thread;
@@ -55,6 +59,7 @@ public class ComponentMetaTypeBundleTracker extends BundleTracker<Bundle> {
     public ComponentMetaTypeBundleTracker(BundleContext context, ConfigurationServiceImpl configuration)
             throws InvalidSyntaxException {
         super(context, Bundle.ACTIVE, null); this.context = context; this.configuration = configuration;
+        this.waitingLazyListener = this::waitingLazyBundleChanged;
         var filter = context.createFilter("(|(objectClass=" + MetaTypeProvider.class.getName()
                 + ")(objectClass=" + ManagedService.class.getName() + ")(objectClass=" + ManagedServiceFactory.class.getName() + "))");
         this.providers = new ServiceTracker<>(context, filter, new ServiceTrackerCustomizer<Object, Entry>() {
@@ -79,12 +84,46 @@ public class ComponentMetaTypeBundleTracker extends BundleTracker<Bundle> {
         });
     }
 
-    @Override public void open() { this.providers.open(); super.open(); }
+    @Override public void open() {
+        this.providers.open(); super.open(); this.context.addBundleListener(this.waitingLazyListener);
+        for (Bundle bundle : this.context.getBundles()) { registerDefinitionsOfAWaitingLazyBundle(bundle); }
+    }
     @Override public void close() {
-        this.closed = true; this.providers.close(); this.refresh.shutdownNow(); this.pending.clear(); super.close();
+        this.closed = true; this.providers.close(); this.refresh.shutdownNow(); this.pending.clear();
+        this.context.removeBundleListener(this.waitingLazyListener); this.waitingLazy.clear(); super.close();
     }
     @Override public Bundle addingBundle(Bundle bundle, BundleEvent event) {
-        Bundle result = super.addingBundle(bundle, event); processBundleMetaType(bundle); return result;
+        Bundle result = super.addingBundle(bundle, event);
+        if (this.waitingLazy.remove(bundle)) { return result; }   // registered while it was waiting; the content is the same
+        processBundleMetaType(bundle); return result;
+    }
+    /**
+     * The tracker itself follows ACTIVE bundles only. A bundle with a lazy activation policy waits in STARTING
+     * until something loads a class from it, and an instance of one of its components can be configured long before
+     * that happens. Without the definitions the configuration service cannot merge defaults or validate, and an
+     * update of such an instance is ignored while the caller is told it succeeded. So the XML definitions of a
+     * waiting lazy bundle are registered as soon as it is waiting, registered again if the bundle is updated while
+     * it still waits, and withdrawn when it is uninstalled. Once the bundle becomes ACTIVE the normal path takes
+     * over and does not repeat the registration.
+     */
+    private void waitingLazyBundleChanged(BundleEvent event) {
+        Bundle bundle = event.getBundle();
+        if (event.getType() == BundleEvent.LAZY_ACTIVATION) { enqueue(bundle); }
+        else if (event.getType() == BundleEvent.UPDATED && this.waitingLazy.contains(bundle)) { enqueue(bundle); }
+        else if (event.getType() == BundleEvent.UNINSTALLED && this.waitingLazy.remove(bundle)) {
+            try { this.refresh.execute(() -> this.configuration.onBundleRemoved(bundle)); }
+            catch (RejectedExecutionException closing) { this.configuration.onBundleRemoved(bundle); }
+        }
+    }
+    SynchronousBundleListener waitingLazyListener() { return this.waitingLazyListener; }   // package-private for the test
+    private void registerDefinitionsOfAWaitingLazyBundle(Bundle bundle) {
+        if (this.closed || bundle == null || bundle.getState() != Bundle.STARTING || !hasLazyActivationPolicy(bundle)
+                || this.waitingLazy.contains(bundle)) { return; }
+        processBundleMetaType(bundle); this.waitingLazy.add(bundle);
+    }
+    private static boolean hasLazyActivationPolicy(Bundle bundle) {
+        Object policy = bundle.getHeaders().get(Constants.BUNDLE_ACTIVATIONPOLICY);
+        return policy instanceof String value && value.regionMatches(true, 0, "lazy", 0, 4);
     }
     @Override public void removedBundle(Bundle bundle, BundleEvent event, Bundle object) {
         this.entries.values().stream().filter(entry -> entry.bundle().equals(bundle)).forEach(entry -> entry.source().invalidate());
@@ -143,7 +182,8 @@ public class ComponentMetaTypeBundleTracker extends BundleTracker<Bundle> {
         try {
             while (!this.closed && !this.pending.isEmpty()) {
                 Bundle bundle = this.pending.iterator().next(); this.pending.remove(bundle);
-                if (bundle.getState() == Bundle.ACTIVE) { processBundleMetaType(bundle); }
+                if (bundle.getState() == Bundle.ACTIVE || this.waitingLazy.contains(bundle)) { processBundleMetaType(bundle); }
+                else { registerDefinitionsOfAWaitingLazyBundle(bundle); }   // a lazy bundle that just started waiting
             }
         } finally {
             this.scheduled.set(false);
