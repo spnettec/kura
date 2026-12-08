@@ -149,3 +149,20 @@ class RecoveryInputTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class RecoveryInputUnitTest(unittest.TestCase):
+    """The packaged service must be able to start on a fresh installation and create its spool there."""
+    install = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
+
+    def test_service_is_not_gated_on_the_spool_it_creates_and_tolerates_the_missing_path(self):
+        unit = (self.install / 'kura-recovery-input.service').read_text()
+        self.assertNotIn('ConditionPathIsDirectory=/var/lib/kura-recovery-input', unit)
+        self.assertIn('ReadWritePaths=-/var/lib/kura-recovery-input\n', unit)
+        self.assertIn('ExecStart=/usr/bin/python3 -I -B /opt/eclipse/kura/bin/kura_native_recovery_input.py\n', unit)
+        self.assertIn('ConditionPathExists=!/var/lib/kura-key-service/maintenance.json\n', unit)
+        self.assertIn('Requires=kura-recovery-input.socket\n', unit)
+
+    def test_the_program_the_service_runs_creates_the_spool(self):
+        source = (self.install.parent / 'bin/kura_native_recovery_input.py').read_text()
+        self.assertIn('recovery.ensure_spool()', source)

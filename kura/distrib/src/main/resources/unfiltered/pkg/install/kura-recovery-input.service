@@ -5,7 +5,9 @@ Requires=kura-recovery-input.socket
 After=kura-recovery-input.socket
 PartOf=kura-recovery-input.socket
 ConditionPathExists=!/var/lib/kura-key-service/maintenance.json
-ConditionPathIsDirectory=/var/lib/kura-recovery-input
+# The spool is created by this service on first use (an administrator's grant or staging); it does not exist on a
+# fresh installation. A condition on it kept the service from ever starting there, and the first request then left the
+# socket unit failed with trigger-limit-hit.
 
 [Service]
 Type=simple
@@ -18,7 +20,7 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/kura-recovery-input
+ReadWritePaths=-/var/lib/kura-recovery-input
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
