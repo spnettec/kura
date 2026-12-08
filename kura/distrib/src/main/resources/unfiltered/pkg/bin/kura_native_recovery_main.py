@@ -227,6 +227,17 @@ def serve_connection(connection, recovery):
         pass
 
 
+def serve_queued(listener, recovery):
+    """Answer the connections already queued on a listener that does not block, then return."""
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except BlockingIOError:
+            return
+        with connection:
+            serve_connection(connection, recovery)
+
+
 def serve():
     require(os.geteuid() == 0 and os.environ.get('LISTEN_PID') == str(os.getpid())
             and os.environ.get('LISTEN_FDS') == '1', 'UNAVAILABLE')
@@ -235,10 +246,21 @@ def serve():
     require_package(lifecycle)
     require(lifecycle.fence() is None, 'MAINTENANCE')
     recovery = RecoveryInput(Manager(), lifecycle)
+    # On a fresh installation the launch directory does not exist: it is the flag of a controlled recovery selection
+    # and only an administrator's delegate-main command creates it, so no grant can exist before it does and every
+    # request there is FORBIDDEN. The unit is no longer conditioned on the directory (the first request on the socket
+    # used to be re-triggered until the socket unit failed). This instance would see a directory created later
+    # read-only, so before the directory exists it answers what is already queued and exits instead of staying: the
+    # next request starts an instance that sees the directory as it is.
+    transient = not os.path.lexists(launch.ROOT)
     with socket.socket(fileno=3) as listener:
         require(listener.family == socket.AF_UNIX and listener.type == socket.SOCK_STREAM
                 and listener.getsockname() == SOCKET
                 and listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN), 'UNAVAILABLE')
+        if transient:
+            listener.setblocking(False)
+            serve_queued(listener, recovery)
+            return
         while True:
             connection, _ = listener.accept()
             with connection:

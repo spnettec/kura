@@ -5,7 +5,14 @@ Requires=kura-recovery-main.socket kura-recovery-main-reader.socket
 After=kura-recovery-main.socket kura-recovery-main-reader.socket
 PartOf=kura-recovery-main.socket
 ConditionPathExists=!/var/lib/kura-key-service/maintenance.json
-ConditionPathIsDirectory=/var/lib/kura-recovery-launch
+# /var/lib/kura-recovery-launch is the flag of a controlled recovery selection: kura.service's pre-start refuses a
+# normal start once it exists without a valid selection, so only an administrator's delegate-main command creates
+# it, never this unit. The service is not conditioned on it either: conditioned, it could
+# never start on a fresh installation and the first request left the socket unit failed (trigger-limit-hit).
+# Without the directory every request is un-granted (FORBIDDEN) and the instance exits after what is queued;
+# each such request starts an instance, so there is no start limit. An instance that started before the directory
+# exists keeps it read-only; it exits after what is queued and the next request starts one that sees it writable.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -19,7 +26,7 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/kura-recovery-launch
+ReadWritePaths=-/var/lib/kura-recovery-launch
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

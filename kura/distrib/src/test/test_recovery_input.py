@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: EPL-2.0
 
+from contextlib import nullcontext
 import hashlib
+import json
 import os
 from pathlib import Path
+import socket
+import struct
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/bin'))
 import kura_recovery_input as stage
+import kura_recovery_launch as launch
+import kura_recovery_main_command as commands
 import kura_native_recovery_input as native
+import kura_native_recovery_main as native_main
 from kura_key_service import Failure, Lifecycle, Manager
 
 
@@ -177,20 +185,103 @@ class RecoveryInputUnitTest(unittest.TestCase):
         self.assertIn('ConditionPathExists=!/var/lib/kura-key-service/maintenance.json\n', unit)
         self.assertIn('Requires=kura-recovery-input.socket\n', unit)
 
-    def test_recovery_main_stays_gated_on_its_selection_directory(self):
-        # The existence of /var/lib/kura-recovery-launch is the flag of a controlled recovery selection: kura.service's
-        # pre-start reads it (kura_key_store.py) and refuses a normal start once the directory exists without a valid
-        # selection. It is created by an administrator's delegate-main command only, never eagerly (R395: with
-        # StateDirectory= the first guarded-main read created it and Kura could not be started again). On a fresh
-        # gateway an un-granted read is answered CONFLICT and the socket unit reaches its trigger limit - recorded.
+    def test_recovery_main_starts_before_its_selection_directory_exists(self):
+        # /var/lib/kura-recovery-launch is the flag of a controlled recovery selection: kura.service's pre-start reads
+        # it (kura_key_store.py) and refuses a normal start once the directory exists without a valid selection, so it
+        # is never created eagerly (R395) - and never by this unit. The service is not conditioned on it either: on a
+        # fresh installation it must start, answer FORBIDDEN and exit, otherwise the first request left the socket
+        # unit failed with trigger-limit-hit (R396). Each request there starts an instance: no start limit.
         unit = (self.install / 'kura-recovery-main.service').read_text()
-        self.assertIn('ConditionPathIsDirectory=/var/lib/kura-recovery-launch\n', unit)
-        self.assertIn('ReadWritePaths=/var/lib/kura-recovery-launch\n', unit)
+        self.assertNotIn('ConditionPathIsDirectory=', unit)
+        self.assertIn('ConditionPathExists=!/var/lib/kura-key-service/maintenance.json\n', unit)
+        self.assertIn('StartLimitIntervalSec=0\n', unit)
+        # the path is tolerated when missing: without the '-' the instance dies with 226/NAMESPACE before it answers
+        self.assertIn('ReadWritePaths=-/var/lib/kura-recovery-launch\n', unit)
         self.assertNotIn('StateDirectory=', unit)
+        self.assertNotIn('Restart=', unit)
+        self.assertIn('ExecStart=/usr/bin/python3 -I -B /opt/eclipse/kura/bin/kura_native_recovery_main.py\n', unit)
+        self.assertNotIn('ConditionPathIsDirectory=', (self.install / 'kura-recovery-main.socket').read_text())
 
     def test_the_program_the_service_runs_creates_the_spool(self):
         source = (self.install.parent / 'bin/kura_native_recovery_input.py').read_text()
         self.assertIn('recovery.ensure_spool()', source)
+
+
+@unittest.skipUnless(sys.platform == 'linux', 'Linux socket credentials required')
+class RecoveryMainBeforeLaunchTest(unittest.TestCase):
+    """Before an administrator's delegate-main command creates the launch directory every request is un-granted."""
+    identity = 'rec-11111111-1111-4111-8111-111111111111'
+    peer = dict(schema=1, purpose='test-peer', invocationId='a' * 32, bootId='test-boot',
+                rootDevice=1, rootInode=1, identitySha256='b' * 64)
+    core = SimpleNamespace(pw_uid=1001, pw_gid=1001)
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.policy = Lifecycle(self.root, os.geteuid())
+        self.recovery = SimpleNamespace(manager=Mock(), lifecycle=self.policy)
+        self.launch = self.policy.path(launch.ROOT)
+
+    def test_every_request_before_the_launch_directory_exists_is_forbidden_and_creates_nothing(self):
+        sha = 'c' * 64
+        requests = [dict(schema=1, action=action, restoreId=self.identity) for action in (
+            'main-original', 'main-application-original', 'main-guarded-original',
+            'main-guarded-application-original', 'main-release-original')]
+        requests += [dict(schema=1, action='main-' + action, restoreId=self.identity, expectedSha256=sha)
+                     for action in ('start', 'stop')]
+        requests.append(dict(schema=1, action='main-guarded-start', restoreId=self.identity,
+                             expectedSha256=sha, snapshotId='0'))
+        requests.append(dict(schema=1, action='main-release-issue', restoreId=self.identity, expectedSha256=sha,
+                             healthReceiptSha256=sha, nonce=sha,
+                             checks={'componentPids': ['1'], 'checkIds': ['check'], 'additionalSelfPids': []}))
+        self.assertEqual(9, len(requests))
+        self.assertFalse(os.path.lexists(self.launch))
+        with patch.object(commands.pwd, 'getpwnam', return_value=self.core):
+            for request in requests:
+                with self.subTest(action=request['action']):
+                    with self.assertRaisesRegex(Failure, 'FORBIDDEN'):
+                        native_main.handle(self.recovery, request, None, lambda: self.peer)
+        self.assertFalse(os.path.lexists(self.launch))
+        self.recovery.manager.lock.assert_not_called()
+
+    def test_the_instance_before_the_directory_answers_what_is_queued_and_returns(self):
+        os.mkdir(self.root / 'run', 0o700)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(listener.close)
+        listener.bind(str(self.root / 'run' / 'main.sock'))
+        listener.listen(8)
+        listener.setblocking(False)
+        patched = (patch.object(native_main, 'socket_peer',
+                                side_effect=lambda connection: nullcontext((1, os.geteuid(), os.getgid(), -1))),
+                   patch.object(native_main, 'live_agent', return_value=self.peer),
+                   patch.object(commands.pwd, 'getpwnam', return_value=self.core))
+        # nothing queued: the instance returns at once
+        with patched[0], patched[1], patched[2]:
+            native_main.serve_queued(listener, self.recovery)
+        clients = []
+        self.addCleanup(lambda: [client.close() for client in clients])
+        sha = 'c' * 64
+        for request in (dict(schema=1, action='main-original', restoreId=self.identity),
+                        dict(schema=1, action='main-guarded-start', restoreId=self.identity,
+                             expectedSha256=sha, snapshotId='0'),
+                        dict(schema=1, action='main-release-issue', restoreId=self.identity, expectedSha256=sha,
+                             healthReceiptSha256=sha, nonce=sha,
+                             checks={'componentPids': ['1'], 'checkIds': ['check'], 'additionalSelfPids': []})):
+            client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            clients.append(client)
+            client.connect(listener.getsockname())
+            payload = json.dumps(request).encode()
+            client.sendall(struct.pack('!I', len(payload)) + payload)
+            client.shutdown(socket.SHUT_WR)
+        with patched[0], patched[1], patched[2]:
+            native_main.serve_queued(listener, self.recovery)
+        for client in clients:
+            client.settimeout(5)
+            length, = struct.unpack('!I', client.recv(4))
+            self.assertEqual(dict(schema=1, error='FORBIDDEN'), json.loads(client.recv(length)))
+            self.assertEqual(b'', client.recv(1))
+        self.assertFalse(os.path.lexists(self.launch))
 
 
 if __name__ == '__main__':
