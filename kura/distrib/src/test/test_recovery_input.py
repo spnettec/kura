@@ -146,9 +146,21 @@ class RecoveryInputTest(unittest.TestCase):
                 native.handle(self.stage, request, artifact.fileno(), self.manager.owner, lambda: peer)
         self.validator.validate.assert_called_once()
 
-
-if __name__ == '__main__':
-    unittest.main()
+    def test_an_ungranted_request_before_the_spool_exists_is_forbidden(self):
+        peer = lambda: dict(schema=1, purpose='test-peer', invocationId='a' * 32, bootId='test-boot',
+                            rootDevice=1, rootInode=1, identitySha256='b' * 64)
+        original = dict(schema=1, action='recovery-input-original', restoreId=self.identity)
+        request = dict(schema=1, action='recovery-input-stage', restoreId=self.identity, snapshotSha256=self.sha,
+                       size=len(self.contents), mode='aes-gcm', passwordPolicy='authenticated',
+                       bindingSha256=self.binding)
+        self.assertFalse(os.path.lexists(self.stage.spool))
+        with self.input.open('rb') as artifact:
+            with self.assertRaisesRegex(Failure, 'FORBIDDEN'):
+                native.handle(self.stage, original, None, self.manager.owner, peer)
+            with self.assertRaisesRegex(Failure, 'FORBIDDEN'):
+                native.handle(self.stage, request, artifact.fileno(), self.manager.owner, peer)
+        self.assertFalse(os.path.lexists(self.stage.spool))
+        self.validator.validate.assert_not_called()
 
 
 class RecoveryInputUnitTest(unittest.TestCase):
@@ -166,3 +178,7 @@ class RecoveryInputUnitTest(unittest.TestCase):
     def test_the_program_the_service_runs_creates_the_spool(self):
         source = (self.install.parent / 'bin/kura_native_recovery_input.py').read_text()
         self.assertIn('recovery.ensure_spool()', source)
+
+
+if __name__ == '__main__':
+    unittest.main()

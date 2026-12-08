@@ -108,6 +108,10 @@ def handle(recovery, request, descriptor, uid, authenticate):
     manager = recovery.manager
     with manager.lock(manager.state / 'admission.lock', False):
         manager.maintenance()
+        # No grant can exist before the spool does (a fresh installation): answer FORBIDDEN like any un-granted id
+        # instead of failing on the missing directory, which reached the Agent as UNKNOWN (R393).
+        if not os.path.lexists(recovery.spool):
+            raise Failure('FORBIDDEN')
         with recovery.spool_lock(writing):
             current = authenticate()
             entry, allowed, raw = read_grant(recovery, identity, current, writing=writing)
