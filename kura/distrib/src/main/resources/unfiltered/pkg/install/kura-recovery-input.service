@@ -5,9 +5,6 @@ Requires=kura-recovery-input.socket
 After=kura-recovery-input.socket
 PartOf=kura-recovery-input.socket
 ConditionPathExists=!/var/lib/kura-key-service/maintenance.json
-# The spool is created by this service on first use (an administrator's grant or staging); it does not exist on a
-# fresh installation. A condition on it kept the service from ever starting there, and the first request then left the
-# socket unit failed with trigger-limit-hit.
 
 [Service]
 Type=simple
@@ -20,7 +17,12 @@ NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
 ProtectSystem=strict
-ReadWritePaths=-/var/lib/kura-recovery-input
+# The spool is private state of this service. It does not exist on a fresh installation and the program used to
+# create it on first use, but the unit was conditioned on it (the service could never start there and the first request
+# left the socket unit failed with trigger-limit-hit), and a service instance that started before the spool existed
+# had a read-only spool in its mount namespace (ProtectSystem=strict). systemd creates it before the start.
+StateDirectory=kura-recovery-input
+StateDirectoryMode=0700
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

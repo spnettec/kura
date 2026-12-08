@@ -164,16 +164,26 @@ class RecoveryInputTest(unittest.TestCase):
 
 
 class RecoveryInputUnitTest(unittest.TestCase):
-    """The packaged service must be able to start on a fresh installation and create its spool there."""
+    """The packaged services must be able to start on a fresh installation and own a writable state directory."""
     install = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
 
-    def test_service_is_not_gated_on_the_spool_it_creates_and_tolerates_the_missing_path(self):
+    def test_recovery_input_service_owns_its_state_directory_and_is_not_gated_on_it(self):
         unit = (self.install / 'kura-recovery-input.service').read_text()
-        self.assertNotIn('ConditionPathIsDirectory=/var/lib/kura-recovery-input', unit)
-        self.assertIn('ReadWritePaths=-/var/lib/kura-recovery-input\n', unit)
+        self.assertNotIn('ConditionPathIsDirectory=', unit)
+        self.assertIn('StateDirectory=kura-recovery-input\n', unit)
+        self.assertIn('StateDirectoryMode=0700\n', unit)
+        self.assertNotIn('ReadWritePaths=/var/lib/kura-recovery-input', unit)      # the state directory is read-write already
         self.assertIn('ExecStart=/usr/bin/python3 -I -B /opt/eclipse/kura/bin/kura_native_recovery_input.py\n', unit)
         self.assertIn('ConditionPathExists=!/var/lib/kura-key-service/maintenance.json\n', unit)
         self.assertIn('Requires=kura-recovery-input.socket\n', unit)
+
+    def test_recovery_main_service_owns_its_state_directory_and_is_not_gated_on_it(self):
+        unit = (self.install / 'kura-recovery-main.service').read_text()
+        self.assertNotIn('ConditionPathIsDirectory=', unit)
+        self.assertIn('StateDirectory=kura-recovery-launch\n', unit)
+        self.assertIn('StateDirectoryMode=0700\n', unit)
+        self.assertNotIn('ReadWritePaths=/var/lib/kura-recovery-launch', unit)
+        self.assertIn('ExecStart=/usr/bin/python3 -I -B /opt/eclipse/kura/bin/kura_native_recovery_main.py\n', unit)
 
     def test_the_program_the_service_runs_creates_the_spool(self):
         source = (self.install.parent / 'bin/kura_native_recovery_input.py').read_text()
