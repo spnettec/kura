@@ -177,13 +177,16 @@ class RecoveryInputUnitTest(unittest.TestCase):
         self.assertIn('ConditionPathExists=!/var/lib/kura-key-service/maintenance.json\n', unit)
         self.assertIn('Requires=kura-recovery-input.socket\n', unit)
 
-    def test_recovery_main_service_owns_its_state_directory_and_is_not_gated_on_it(self):
+    def test_recovery_main_stays_gated_on_its_selection_directory(self):
+        # The existence of /var/lib/kura-recovery-launch is the flag of a controlled recovery selection: kura.service's
+        # pre-start reads it (kura_key_store.py) and refuses a normal start once the directory exists without a valid
+        # selection. It is created by an administrator's delegate-main command only, never eagerly (R395: with
+        # StateDirectory= the first guarded-main read created it and Kura could not be started again). On a fresh
+        # gateway an un-granted read is answered CONFLICT and the socket unit reaches its trigger limit - recorded.
         unit = (self.install / 'kura-recovery-main.service').read_text()
-        self.assertNotIn('ConditionPathIsDirectory=', unit)
-        self.assertIn('StateDirectory=kura-recovery-launch\n', unit)
-        self.assertIn('StateDirectoryMode=0700\n', unit)
-        self.assertNotIn('ReadWritePaths=/var/lib/kura-recovery-launch', unit)
-        self.assertIn('ExecStart=/usr/bin/python3 -I -B /opt/eclipse/kura/bin/kura_native_recovery_main.py\n', unit)
+        self.assertIn('ConditionPathIsDirectory=/var/lib/kura-recovery-launch\n', unit)
+        self.assertIn('ReadWritePaths=/var/lib/kura-recovery-launch\n', unit)
+        self.assertNotIn('StateDirectory=', unit)
 
     def test_the_program_the_service_runs_creates_the_spool(self):
         source = (self.install.parent / 'bin/kura_native_recovery_input.py').read_text()
