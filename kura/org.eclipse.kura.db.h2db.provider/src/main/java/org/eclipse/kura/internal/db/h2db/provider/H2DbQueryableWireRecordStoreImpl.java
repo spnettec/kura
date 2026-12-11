@@ -23,7 +23,6 @@ import java.util.Optional;
 import org.eclipse.kura.util.jdbc.ConnectionProvider;
 import org.eclipse.kura.util.wire.store.AbstractJdbcQueryableWireRecordStoreImpl;
 
-@SuppressWarnings("restriction")
 public class H2DbQueryableWireRecordStoreImpl extends AbstractJdbcQueryableWireRecordStoreImpl {
 
     protected H2DbQueryableWireRecordStoreImpl(ConnectionProvider provider) {

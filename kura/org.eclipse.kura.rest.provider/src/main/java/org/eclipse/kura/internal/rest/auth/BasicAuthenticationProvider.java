@@ -39,7 +39,6 @@ import jakarta.ws.rs.container.ContainerResponseContext;
 import jakarta.ws.rs.container.ContainerResponseFilter;
 import jakarta.ws.rs.ext.Provider;
 
-@SuppressWarnings("restriction")
 @Priority(200)
 public class BasicAuthenticationProvider implements AuthenticationProvider {
 

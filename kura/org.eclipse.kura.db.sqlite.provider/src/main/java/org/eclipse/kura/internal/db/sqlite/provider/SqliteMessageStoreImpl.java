@@ -17,7 +17,6 @@ import org.eclipse.kura.util.jdbc.ConnectionProvider;
 import org.eclipse.kura.util.message.store.AbstractJdbcMessageStoreImpl;
 import org.eclipse.kura.util.message.store.JdbcMessageStoreQueries;
 
-@SuppressWarnings("restriction")
 public class SqliteMessageStoreImpl extends AbstractJdbcMessageStoreImpl {
 
     private static final String CREATE_INDEX_IF_NOT_EXISTS = "CREATE INDEX IF NOT EXISTS ";

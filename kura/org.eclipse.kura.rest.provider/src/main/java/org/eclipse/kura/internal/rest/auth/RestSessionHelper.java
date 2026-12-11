@@ -28,7 +28,6 @@ import org.eclipse.kura.util.useradmin.UserAdminHelper;
 
 import jakarta.ws.rs.container.ContainerRequestContext;
 
-@SuppressWarnings("restriction")
 public class RestSessionHelper {
 
     static boolean acceptsSession(HttpServletRequest request) {

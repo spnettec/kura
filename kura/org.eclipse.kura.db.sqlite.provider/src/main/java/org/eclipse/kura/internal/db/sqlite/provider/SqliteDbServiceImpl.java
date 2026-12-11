@@ -315,13 +315,11 @@ public class SqliteDbServiceImpl implements BaseDbService, ConfigurableComponent
     }
 
     @Override
-    @SuppressWarnings("restriction")
     public List<WireRecord> performQuery(String query) throws KuraStoreException {
 
         return new SqliteQueryableWireRecordStoreImpl(this::withConnection).performQuery(query);
     }
 
-    @SuppressWarnings("restriction")
     private <T> T withConnection(final SQLFunction<Connection, T> callable) throws SQLException {
 
         try (final Connection conn = this.getConnection()) {

@@ -30,7 +30,6 @@ import org.slf4j.LoggerFactory;
 import jakarta.annotation.Priority;
 import jakarta.ws.rs.container.ContainerRequestContext;
 
-@SuppressWarnings("restriction")
 @Priority(100)
 public class CertificateAuthenticationProvider implements AuthenticationProvider {
 

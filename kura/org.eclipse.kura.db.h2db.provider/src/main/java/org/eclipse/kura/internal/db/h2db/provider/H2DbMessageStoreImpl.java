@@ -29,7 +29,6 @@ import org.eclipse.kura.util.message.store.AbstractJdbcMessageStoreImpl;
 import org.eclipse.kura.util.message.store.JdbcMessageStoreQueries;
 import org.h2.api.ErrorCode;
 
-@SuppressWarnings("restriction")
 public class H2DbMessageStoreImpl extends AbstractJdbcMessageStoreImpl {
 
     private static final String CREATE_INDEX_IF_NOT_EXISTS = "CREATE INDEX IF NOT EXISTS ";

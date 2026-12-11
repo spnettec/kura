@@ -151,7 +151,6 @@ public class DbDataStoreStorageTest {
         }
     }
 
-    @SuppressWarnings("restriction")
     private void givenDbDataStore(int houseKeeperInterval, int purgeAge) {
         H2DbService h2Service = new MockH2DbService();
 

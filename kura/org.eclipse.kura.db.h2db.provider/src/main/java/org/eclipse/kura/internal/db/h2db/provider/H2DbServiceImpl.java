@@ -614,7 +614,6 @@ public class H2DbServiceImpl implements H2DbService, MessageStoreProvider, WireR
         return new H2DbQueryableWireRecordStoreImpl(this::withConnectionAdapter).performQuery(query);
     }
 
-    @SuppressWarnings("restriction")
     private <T> T withConnectionAdapter(final SQLFunction<Connection, T> callable) throws SQLException {
 
         return this.withConnection(callable::call);

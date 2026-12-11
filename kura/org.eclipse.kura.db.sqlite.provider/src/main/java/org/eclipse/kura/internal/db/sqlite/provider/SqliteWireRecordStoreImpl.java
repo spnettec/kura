@@ -30,7 +30,6 @@ import org.eclipse.kura.util.jdbc.ConnectionProvider;
 import org.eclipse.kura.util.wire.store.AbstractJdbcWireRecordStoreImpl;
 import org.eclipse.kura.util.wire.store.JdbcWireRecordStoreQueries;
 
-@SuppressWarnings("restriction")
 public class SqliteWireRecordStoreImpl extends AbstractJdbcWireRecordStoreImpl {
 
     private static final Map<Class<? extends TypedValue<?>>, String> TYPE_MAPPING = buildTypeMapping();

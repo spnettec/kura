@@ -54,7 +54,6 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.Status;
 
-@SuppressWarnings("restriction")
 @Path("identity/v1")
 public class IdentityRestServiceV1 {
 

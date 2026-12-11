@@ -60,7 +60,6 @@ import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response.Status;
 
-@SuppressWarnings("restriction")
 @Path(SessionRestServiceConstants.BASE_PATH)
 @MaxRequestBodySize(kibibytes = 64)
 public class SessionRestService {

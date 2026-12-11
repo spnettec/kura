@@ -38,7 +38,6 @@ import org.osgi.service.useradmin.Role;
 import org.osgi.service.useradmin.User;
 import org.osgi.service.useradmin.UserAdmin;
 
-@SuppressWarnings("restriction")
 public class LegacyIdentityService {
 
     private static final String IDENTITY = "Identity ";
