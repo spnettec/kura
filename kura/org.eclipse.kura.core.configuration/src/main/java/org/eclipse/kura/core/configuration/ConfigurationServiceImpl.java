@@ -3342,7 +3342,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         try {
             return requireNonNull(this.xmlUnmarshaller.unmarshal(input, clazz));
         } catch (final Exception e) {
-            throw new KuraException(KuraErrorCode.DECODER_ERROR, "configuration", e);
+            throw new KuraException(KuraErrorCode.DECODER_ERROR, e, "configuration");
         }
     }
 
