@@ -86,6 +86,7 @@ if [[ $IS_DETACHED_MODE == "true" ]]; then
 fi
 
 KURA_CMD="${KURA_LAUNCH_COMMAND} -Xms${kura.mem.size} -Xmx${kura.mem.size} \
+    -XX:+ExitOnOutOfMemoryError \
     $DEBUG_OPTS \
     -XX:+IgnoreUnrecognizedVMOptions \
     --add-opens java.base/java.lang=ALL-UNNAMED \
