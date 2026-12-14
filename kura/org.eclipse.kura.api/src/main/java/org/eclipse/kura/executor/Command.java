@@ -58,8 +58,8 @@ public class Command {
 
     public Command(String[] commandLine) {
         this.commandLine = commandLine;
-        this.out = new NullOutputStream();
-        this.err = new NullOutputStream();
+        this.out = NullOutputStream.INSTANCE;
+        this.err = NullOutputStream.INSTANCE;
     }
 
     public String[] getCommandLine() {
