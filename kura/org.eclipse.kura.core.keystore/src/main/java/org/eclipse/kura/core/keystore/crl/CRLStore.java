@@ -16,7 +16,7 @@ package org.eclipse.kura.core.keystore.crl;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileWriter;
+import java.io.OutputStreamWriter;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.Reader;
@@ -24,7 +24,6 @@ import java.io.Writer;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.cert.X509CRL;
@@ -43,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 
+import org.eclipse.kura.util.file.AtomicFileWriter;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,6 +54,7 @@ public class CRLStore implements Closeable {
 
     private static final Logger logger = LoggerFactory.getLogger(CRLStore.class);
 
+    private final AtomicFileWriter fileWriter;
     private final File storeFile;
     private final Map<Set<URI>, StoredCRL> crls = new HashMap<>();
     private final ScheduledExecutorService executor = Executors
@@ -64,6 +65,11 @@ public class CRLStore implements Closeable {
     private boolean closed;
 
     public CRLStore(final File storeFile, final long storeDelayMs) {
+        this(storeFile, storeDelayMs, new AtomicFileWriter());
+    }
+
+    CRLStore(final File storeFile, final long storeDelayMs, final AtomicFileWriter fileWriter) {
+        this.fileWriter = fileWriter;
         this.storeFile = storeFile;
         this.storeDelayMs = storeDelayMs;
 
@@ -143,7 +149,7 @@ public class CRLStore implements Closeable {
     private synchronized void load() {
         boolean legacyEntries = false;
         try {
-            try (final Reader in = new InputStreamReader(new FileInputStream(this.storeFile))) {
+            try (final Reader in = new InputStreamReader(new FileInputStream(this.storeFile), java.nio.charset.StandardCharsets.UTF_8)) {
 
                 final JsonArray array = Json.parse(in).asArray();
 
@@ -183,12 +189,11 @@ public class CRLStore implements Closeable {
                 crl.getBodyFile().ifPresent(referencedBodies::add);
                 array.add(crl.toJson());
             }
-            final File tmpFile = new File(this.storeFile.getParent(), this.storeFile.getName() + "_");
-            try (final Writer out = new FileWriter(tmpFile)) {
-                array.writeTo(out);
-            }
-            Files.move(tmpFile.toPath(), this.storeFile.toPath(), StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE);
+            this.fileWriter.write(this.storeFile.toPath(), out -> {
+                try (final Writer writer = new OutputStreamWriter(out, java.nio.charset.StandardCharsets.UTF_8)) {
+                    array.writeTo(writer);
+                }
+            });
             pruneBodies(bodyDirectory, referencedBodies);
             logger.info("storing CRLs...done");
         } catch (final Exception e) {
@@ -200,7 +205,7 @@ public class CRLStore implements Closeable {
         return new File(this.storeFile.getParent(), this.storeFile.getName() + ".d").toPath();
     }
 
-    private static void persistBody(final StoredCRL crl, final Path bodyDirectory)
+    private void persistBody(final StoredCRL crl, final Path bodyDirectory)
             throws IOException, NoSuchAlgorithmException {
         if (crl.isPersisted()) {
             return;
@@ -213,9 +218,7 @@ public class CRLStore implements Closeable {
         }
         final Path file = bodyDirectory.resolve(name.append(".crl").toString());
         if (!Files.exists(file)) {
-            final Path tmp = bodyDirectory.resolve(file.getFileName() + "_");
-            Files.write(tmp, encoded);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            this.fileWriter.write(file, out -> out.write(encoded));
         }
         crl.persistedTo(file);
     }
