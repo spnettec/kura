@@ -137,4 +137,40 @@ class SnapshotPersistenceTest {
         assertEquals("broken snapshot", Files.readString(directory.resolve("snapshot_2.xml.bad")));
         assertEquals("valid snapshot", Files.readString(directory.resolve("snapshot_1.xml")));
     }
+    @Test
+    void activationCleanupDeletesOnlyInterruptedStages() throws Exception {
+        var service = service(new Properties(), mock(CryptoService.class));
+        Path stage = Files.createTempFile(directory, ".snapshot-", ".part");
+        Path legacy = Files.createFile(directory.resolve("snapshot_42.xml.tmp"));
+        Path delta = Files.createFile(directory.resolve("snapshot_42.delta.tmp"));
+        for (String saved : List.of("snapshot_42.xml", "snapshot_43.delta", "snapshot_42.xml.bad",
+                ".snapshot-customer.part", ".snapshot-42.part.old", "notes.tmp", "snapshot_pid.xml.tmp")) {
+            Files.writeString(directory.resolve(saved), "saved");
+        }
+        Path other = Files.createDirectory(directory.resolve(".snapshot-123.part"));
+        Path junction = Files.createSymbolicLink(directory.resolve("snapshot_13.xml.tmp"), directory.resolve("notes.tmp"));
+        service.deleteStaleTempSnapshots();
+        service.deleteStaleTempSnapshots();
+        assertFalse(Files.exists(stage));
+        assertFalse(Files.exists(legacy));
+        assertFalse(Files.exists(delta));
+        assertTrue(Files.isDirectory(other));
+        assertTrue(Files.isSymbolicLink(junction));
+        try (var remaining = Files.list(directory)) {
+            assertEquals(9, remaining.count());
+        }
+        assertEquals("saved", Files.readString(junction));
+    }
+
+    @Test
+    void noSnapshotDirectoryAtFirstBootIsAllowed() {
+        var service = new ConfigurationServiceImpl();
+        SystemService system = mock(SystemService.class);
+        when(system.getKuraSnapshotsDirectory()).thenReturn(null, "", directory.resolve("missing").toString());
+        service.setSystemService(system);
+        for (int i = 0; i < 3; i++) {
+            service.deleteStaleTempSnapshots();
+        }
+        assertFalse(Files.exists(directory.resolve("missing")));
+    }
 }

@@ -121,6 +121,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     private static final String GETTING_CONFIGURATION_ERROR = "Error getting Configuration for component: {}. Ignoring it.";
 
     private static final Logger logger = LoggerFactory.getLogger(ConfigurationServiceImpl.class);
+    // YOFC streams to private .part files. Upstream also stages individual XML files with a .tmp suffix.
+    private static final Pattern STALE_SNAPSHOT = Pattern.compile(
+            "\\.snapshot-[0-9]+\\.part|snapshot_[0-9]+\\.(?:xml|delta)\\.tmp");
     private static final Pattern SNAPSHOT_FILENAME_PATTERN = Pattern.compile("snapshot_(\\d+)\\.(xml|delta)");
     private SnapshotDelta.Head snapshotHead;
 
@@ -297,6 +300,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         try {
             initializeIntentJournal(java.nio.file.Path.of(this.systemService.getKuraDataDirectory()));
             this.intentJournal.requireStartup();
+            deleteStaleTempSnapshots();
             String largePids = this.bundleContext.getProperty("kura.configuration.revision.large.pids");
             this.largeRevisionPids = largePids == null ? Set.of() : java.util.Arrays.stream(largePids.split(","))
                     .map(String::trim).filter(pid -> !pid.isEmpty()).collect(java.util.stream.Collectors.toUnmodifiableSet());
@@ -2875,6 +2879,30 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             }
         }
         return ids;
+    }
+
+    // Only called after the instance has acquired its journal and before any snapshot write can start.
+    void deleteStaleTempSnapshots() {
+        String directory = getSnapshotsDirectory();
+        if (directory == null || directory.isBlank()) {
+            return;
+        }
+        try (var files = Files.newDirectoryStream(Path.of(directory),
+                path -> STALE_SNAPSHOT.matcher(path.getFileName().toString()).matches())) {
+            for (Path file : files) {
+                try {
+                    if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                        Files.deleteIfExists(file);
+                    }
+                } catch (IOException | SecurityException e) {
+                    logger.warn("Cannot remove interrupted snapshot {}", file, e);
+                }
+            }
+        } catch (java.nio.file.NoSuchFileException e) {
+            // On a fresh install the snapshot directory may not exist yet.
+        } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException e) {
+            logger.warn("Cannot check for interrupted snapshot writes in {}", directory, e);
+        }
     }
 
     String getSnapshotsDirectory() {
