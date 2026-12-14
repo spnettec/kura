@@ -23,13 +23,15 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.eclipse.kura.configuration.change.manager.ComponentsServiceTracker;
 import org.eclipse.kura.configuration.change.manager.ConfigurationChangeManager;
 import org.eclipse.kura.configuration.change.manager.ConfigurationChangeManagerOptions;
 import org.eclipse.kura.configuration.change.manager.test.mocks.MockCloudPublisher;
 import org.eclipse.kura.configuration.change.manager.test.mocks.MockServiceTracker;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.osgi.framework.InvalidSyntaxException;
+import static org.mockito.Mockito.mock;
 
 public class ConfigurationChangeManagerTest {
 
@@ -68,6 +70,22 @@ public class ConfigurationChangeManagerTest {
         thenMessagePublished(10L, "pid1", "pid2", "pid3", "pid4", "pid5");
     }
 
+    @Test
+    void deactivationCancelsPendingWorkAndStopsAcceptingChanges() throws Exception {
+        givenConfigurationChangeManager(true, 60L);
+        whenConfigurationChanges("queued.pid");
+
+        this.configurationChangeManager.deactivate();
+        whenConfigurationChanges("late.pid");
+
+        var field = ConfigurationChangeManager.class.getDeclaredField("scheduledSendQueueExecutor");
+        field.setAccessible(true);
+        var executor = (java.util.concurrent.ScheduledExecutorService) field.get(this.configurationChangeManager);
+        assertTrue(executor.isTerminated());
+        assertFalse(this.mockPublisher.isPidPublished("queued.pid"));
+        assertFalse(this.mockPublisher.isPidPublished("late.pid"));
+    }
+
     /*
      * Steps
      */
@@ -81,11 +99,7 @@ public class ConfigurationChangeManagerTest {
         properties.put(ConfigurationChangeManagerOptions.KEY_ENABLED, enabled);
         properties.put(ConfigurationChangeManagerOptions.KEY_SEND_DELAY, sendDelaySec);
 
-        try {
-            this.configurationChangeManager.updated(properties);
-        } catch (NullPointerException npe) {
-            // expected NPE since the service tracker cannot be instatiated (BundleContext not available)
-        }
+        this.configurationChangeManager.updated(properties);
     }
 
     /*
@@ -125,9 +139,16 @@ public class ConfigurationChangeManagerTest {
      */
 
     @BeforeEach
-    public void cleanup() throws InvalidSyntaxException {
+    public void setUp() throws ReflectiveOperationException {
+        var field = ConfigurationChangeManager.class.getDeclaredField("serviceTracker");
+        field.setAccessible(true);
+        field.set(this.configurationChangeManager, mock(ComponentsServiceTracker.class));
         this.configurationChangeManager.setCloudPublisher(this.mockPublisher);
         this.mockServiceTracker.setServiceTrackerListener(this.configurationChangeManager);
     }
 
+    @AfterEach
+    void stopManager() {
+        this.configurationChangeManager.deactivate();
+    }
 }

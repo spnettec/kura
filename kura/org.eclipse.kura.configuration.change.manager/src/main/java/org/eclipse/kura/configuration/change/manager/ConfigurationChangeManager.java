@@ -69,6 +69,7 @@ public class ConfigurationChangeManager implements ConfigurableComponent, Servic
     private ConfigurationChangeManagerOptions options;
     private CloudPublisher cloudPublisher;
 
+    private static final long TERMINATION_TIMEOUT_SECONDS = 5;
     private final ScheduledExecutorService scheduledSendQueueExecutor = Executors.newScheduledThreadPool(1);
     private ScheduledFuture<?> futureSendQueue;
     private volatile boolean acceptNotifications = false;
@@ -126,15 +127,33 @@ public class ConfigurationChangeManager implements ConfigurableComponent, Servic
 
     public void deactivate() {
         logger.info("Deactivating ConfigurationChangeManager...");
-        this.acceptNotifications = false;
+        // Exclude a final scheduling attempt while the tracker is being detached.
+        synchronized (this.notificationsQueue) {
+            this.acceptNotifications = false;
+            if (this.futureSendQueue != null) {
+                this.futureSendQueue.cancel(false);
+            }
+            this.notificationsQueue.clear();
+            this.scheduledSendQueueExecutor.shutdown();
+        }
         this.serviceTracker.removeServiceTrackerListener(this);
         this.serviceTracker.close();
+        try {
+            if (!this.scheduledSendQueueExecutor.awaitTermination(TERMINATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                logger.warn("The send queue executor did not terminate within {} seconds", TERMINATION_TIMEOUT_SECONDS);
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         logger.info("Deactivating ConfigurationChangeManager... Done.");
     }
 
     @Override
     public void onConfigurationChanged(String pid) {
-        if (this.acceptNotifications) {
+        synchronized (this.notificationsQueue) {
+            if (!this.acceptNotifications || this.scheduledSendQueueExecutor.isShutdown()) {
+                return;
+            }
             ChangedConfiguration conf = new ChangedConfiguration(pid);
             if (this.notificationsQueue.contains(conf)) {
                 this.notificationsQueue.remove(conf);
@@ -169,10 +188,14 @@ public class ConfigurationChangeManager implements ConfigurableComponent, Servic
 
     private void sendQueue() {
         KuraPayload payload = new KuraPayload();
-        payload.setTimestamp(new Date(this.notificationsQueue.peek().timestamp));
-        payload.setBody(createJsonFromNotificationsQueue());
-
-        this.notificationsQueue.clear();
+        synchronized (this.notificationsQueue) {
+            if (!this.acceptNotifications || this.notificationsQueue.isEmpty()) {
+                return;
+            }
+            payload.setTimestamp(new Date(this.notificationsQueue.peek().timestamp));
+            payload.setBody(createJsonFromNotificationsQueue());
+            this.notificationsQueue.clear();
+        }
 
         if (this.cloudPublisher != null) {
             try {
