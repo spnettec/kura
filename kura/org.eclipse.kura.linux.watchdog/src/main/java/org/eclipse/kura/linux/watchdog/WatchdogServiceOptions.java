@@ -19,6 +19,10 @@ import java.util.Objects;
 
 public class WatchdogServiceOptions {
 
+    static final int DEFAULT_PING_INTERVAL_MS = 10000;
+    static final int MIN_PING_INTERVAL_MS = 1000;
+    static final int MAX_PING_INTERVAL_MS = 60000;
+
     enum WatchdogMode {
         DIRECT, SYSTEMD
     }
@@ -29,7 +33,7 @@ public class WatchdogServiceOptions {
     private static final ConfigurationProperty<Boolean> PROPERTY_ENABLED = new ConfigurationProperty<>("enabled",
             false);
     private static final ConfigurationProperty<Integer> PROPERTY_PING_INTERVAL = new ConfigurationProperty<>(
-            "pingInterval", 10000);
+            "pingInterval", DEFAULT_PING_INTERVAL_MS);
     private static final ConfigurationProperty<String> PROPERTY_WD_DEVICE = new ConfigurationProperty<>(
             "watchdogDevice", "/dev/watchdog");
     private static final ConfigurationProperty<String> PROPERTY_REBOOT_CAUSE_FILE_PATH = new ConfigurationProperty<>(

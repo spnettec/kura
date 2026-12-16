@@ -83,14 +83,15 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     private String failureReason;
 
     protected void activate(Map<String, Object> properties) {
+        WatchdogServiceOptions initial = acceptedOptions(properties, true);
         synchronized (this.lifecycleLock) {
             this.stopping = false;
             this.watchdogTransitionBlocked = false;
             this.options = null;
             this.criticalComponentRegistrations.clear();
             this.pollExecutor = Executors.newSingleThreadScheduledExecutor();
+            this.pollExecutor.submit(() -> reconfigure(initial));
         }
-        updated(properties);
     }
 
     protected void deactivate() {
@@ -116,38 +117,108 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     }
 
     public void updated(Map<String, Object> properties) {
-        final WatchdogServiceOptions newOptions = createOptions(properties);
         synchronized (this.lifecycleLock) {
             if (this.stopping || this.pollExecutor == null) {
+                // Preserve validation errors for malformed pre-activation input.
+                createOptions(properties);
                 throw new IllegalStateException("Watchdog service is not active");
             }
-            if (newOptions.equals(this.options) && !this.watchdogTransitionBlocked) {
-                logger.info("Watchdog configuration unchanged. Skipping update");
+            WatchdogServiceOptions next = acceptedOptions(properties, false);
+            if (next != null) {
+                this.pollExecutor.submit(() -> reconfigure(next));
+            }
+        }
+    }
+
+    protected int getMinPingInterval() {
+        return WatchdogServiceOptions.MIN_PING_INTERVAL_MS;
+    }
+
+    private WatchdogServiceOptions acceptedOptions(Map<String, Object> properties, boolean initial) {
+        Map<String, Object> candidate = new java.util.HashMap<>(properties);
+        if (!acceptInterval(candidate, "pingInterval", getMinPingInterval(),
+                WatchdogServiceOptions.MAX_PING_INTERVAL_MS, WatchdogServiceOptions.DEFAULT_PING_INTERVAL_MS, initial)) {
+            return null;
+        }
+        return createOptions(candidate);
+    }
+
+    private static boolean acceptInterval(Map<String, Object> candidate, String key, int low, int high,
+            int fallback, boolean initial) {
+        if (!candidate.containsKey(key) || candidate.get(key) instanceof Integer value && value >= low && value <= high) {
+            return true;
+        }
+        if (!initial) {
+            logger.error("Rejecting watchdog update: {} must be between {} and {} ms", key, low, high);
+            return false;
+        }
+        logger.error("Invalid initial {}. Using {} ms", key, fallback);
+        candidate.put(key, fallback);
+        return true;
+    }
+
+    // Compare against the last completed update on the single poll thread. Queued updates must not
+    // change the options seen by an in-flight hardware transition or a pending reboot.
+    private void reconfigure(WatchdogServiceOptions next) {
+        if (this.stopping) {
+            return;
+        }
+        Thread.currentThread().setName(WATCHDOG_SERVICE_IMPL_NAME);
+        WatchdogServiceOptions previous = this.options;
+        try {
+            if (next.equals(previous) && !this.watchdogTransitionBlocked) {
                 return;
             }
-            final boolean toggleRequired = isWatchdogToggleRequired(newOptions);
-            final boolean pingIntervalChanged = isPingIntervalChanged(newOptions);
-            this.options = newOptions;
-            this.pollExecutor.submit(() -> {
-                if (this.stopping) {
-                    return;
+            boolean toggle = isWatchdogToggleRequired(next) || this.watchdogTransitionBlocked;
+            boolean intervalChanged = isPingIntervalChanged(next);
+            this.options = next;
+            if (!toggle && this.device.get() != null) {
+                if (intervalChanged) {
+                    cancelPollTask();
+                    scheduleCriticalComponentsCheck(next);
                 }
-                Thread.currentThread().setName(WATCHDOG_SERVICE_IMPL_NAME);
-                if (!toggleRequired && this.device.get() != null) {
-                    if (pingIntervalChanged) {
-                        cancelPollTask();
-                        scheduleCriticalComponentsCheck(newOptions);
-                    }
-                    return;
-                }
-                cancelPollTask();
-                this.watchdogTransitionBlocked = !releasePreviousWatchdog(newOptions);
-                if (this.watchdogTransitionBlocked) {
-                    scheduleCriticalComponentsCheck(newOptions);
-                    return;
-                }
-                doUpdate(newOptions);
-            });
+                return;
+            }
+            switchBackend(next);
+        } catch (Throwable failure) {
+            logger.error("Watchdog reconfiguration failed", failure);
+            restoreSupervision(previous);
+        }
+    }
+
+    private void switchBackend(WatchdogServiceOptions next) {
+        cancelPollTask();
+        this.watchdogTransitionBlocked = !releasePreviousWatchdog(next);
+        if (this.watchdogTransitionBlocked) {
+            scheduleCriticalComponentsCheck(next);
+        } else {
+            doUpdate(next);
+        }
+    }
+
+    private void restoreSupervision(WatchdogServiceOptions previous) {
+        if (this.stopping) {
+            return;
+        }
+        try {
+            cancelPollTask();
+            if (previous == null) {
+                releasePreviousWatchdog(createOptions(Map.of("enabled", false)));
+                this.options = null;
+                setState(WatchdogState.DEVICE_UNAVAILABLE, "Watchdog configuration failed");
+                return;
+            }
+            boolean sameDevice = !isWatchdogToggleRequired(previous) && this.device.get() != null;
+            this.options = previous;
+            if (sameDevice) {
+                scheduleCriticalComponentsCheck(previous);
+            } else {
+                switchBackend(previous);
+            }
+        } catch (Throwable failure) {
+            this.watchdogTransitionBlocked = true;
+            setState(WatchdogState.DEVICE_UNAVAILABLE, "Watchdog recovery failed");
+            logger.error("Unable to restore watchdog supervision", failure);
         }
     }
 
@@ -345,10 +416,32 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             }
             setRefreshInterval(refreshInterval);
             publishSupervisedPollPeriod(refreshInterval);
-            this.pollTask = this.pollExecutor.scheduleAtFixedRate(() -> {
-                Thread.currentThread().setName(WATCHDOG_SERVICE_IMPL_NAME);
-                checkCriticalComponents();
-            }, 0, refreshInterval, TimeUnit.MILLISECONDS);
+            this.pollTask = this.pollExecutor.scheduleAtFixedRate(() -> runTick(this::supervise),
+                    0, refreshInterval, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void runTick(Runnable tick) {
+        if (this.stopping) {
+            return;
+        }
+        try {
+            tick.run();
+        } catch (Throwable failure) {
+            // An exception escaping a periodic executor task silently cancels every later tick.
+            logger.error("Watchdog tick failed", failure);
+        }
+    }
+
+    private void supervise() {
+        try {
+            checkCriticalComponents();
+        } catch (Throwable failure) {
+            if (!this.stopping && this.rebootOutcome == RebootOutcome.NOT_STARTED) {
+                String cause = "watchdog-poll-failure: " + failure.getClass().getName();
+                logger.error("Critical component supervision failed", failure);
+                requestReboot(this.options, cause, cause);
+            }
         }
     }
 
@@ -388,10 +481,9 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             if (this.stopping) {
                 return;
             }
-            this.pollTask = this.pollExecutor.scheduleWithFixedDelay(() -> {
-                Thread.currentThread().setName(WATCHDOG_SERVICE_IMPL_NAME);
-                checkUnavailableDevice(newOptions, rebootDeadline);
-            }, checkInterval, checkInterval, TimeUnit.MILLISECONDS);
+            this.pollTask = this.pollExecutor.scheduleWithFixedDelay(
+                    () -> runTick(() -> checkUnavailableDevice(newOptions, rebootDeadline)),
+                    checkInterval, checkInterval, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -429,7 +521,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             if (this.stopping) {
                 return;
             }
-            this.pollTask = this.pollExecutor.scheduleWithFixedDelay(() -> {
+            this.pollTask = this.pollExecutor.scheduleWithFixedDelay(() -> runTick(() -> {
                 if (this.stopping) {
                     return;
                 }
@@ -440,7 +532,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
                 } else {
                     logger.error("System reboot failed. The system is running without hardware watchdog supervision");
                 }
-            }, retryInterval, retryInterval, TimeUnit.MILLISECONDS);
+            }), retryInterval, retryInterval, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -646,7 +738,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         if (this.refreshDeadlineAfterRebootRequest == null
                 || System.nanoTime() - this.refreshDeadlineAfterRebootRequest < 0) {
             logger.debug("Refreshing watchdog.");
-            refreshWatchdog();
+            runTick(this::refreshWatchdog);
         }
     }
 

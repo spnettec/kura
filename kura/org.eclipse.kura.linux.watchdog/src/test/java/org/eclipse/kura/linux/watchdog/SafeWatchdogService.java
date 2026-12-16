@@ -12,6 +12,11 @@ import org.eclipse.kura.core.system.reboot.RebootBrokerClient;
 // All executable fixtures fail closed at native and operating-system boundaries.
 class SafeWatchdogService extends WatchdogServiceImpl {
     @Override
+    protected int getMinPingInterval() {
+        return 1; // Only inert test devices run an accelerated supervision clock.
+    }
+
+    @Override
     protected WatchdogServiceOptions createOptions(Map<String, Object> properties) {
         return new IsolatedWatchdogOptions(properties);
     }

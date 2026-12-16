@@ -34,7 +34,7 @@
             cardinality="0"
             required="true"
             default="10000"
-            min="1"
+            min="1000"
             max="60000"
             description="%refreshIntervalDesc"/>
 
