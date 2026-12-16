@@ -187,6 +187,7 @@ class KeystoreFileTest {
         assertFalse(Files.exists(file));
 
         KeystoreFile.create(file, populated(), this.password);
+        assertEquals(PosixFilePermissions.fromString("rw-------"), Files.getPosixFilePermissions(file));
         byte[] original = Files.readAllBytes(file);
         assertThrows(FileAlreadyExistsException.class, () -> KeystoreFile.create(file, populated(), this.password));
         assertArrayEquals(original, Files.readAllBytes(file));

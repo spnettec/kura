@@ -17,7 +17,10 @@ import static org.eclipse.kura.core.keystore.FilesystemKeystoreServiceOptions.KE
 import java.io.File;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.KeyStore.Entry;
@@ -88,13 +91,7 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
         this.keystoreServiceOptions = new FilesystemKeystoreServiceOptions(properties, this.cryptoService);
         this.selfUpdaterExecutor = Executors.newSingleThreadScheduledExecutor();
 
-        if (!keystoreExists(this.keystoreServiceOptions.getKeystorePath())) {
-            try {
-                createKeystore(this.keystoreServiceOptions);
-            } catch (Exception e) {
-                logger.error("Keystore file creation failed", e);
-            }
-        }
+        createOrCheckKeystoreFile(this.keystoreServiceOptions);
 
         if (this.keystoreServiceOptions.needsRandomPassword()) {
             setRandomPassword();
@@ -187,6 +184,32 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
         return keystorePath != null && new File(keystorePath).isFile();
     }
 
+    private void createOrCheckKeystoreFile(FilesystemKeystoreServiceOptions options) {
+        String keystorePath = options.getKeystorePath();
+        if (!keystoreExists(keystorePath)) {
+            try {
+                createKeystore(options);
+            } catch (Exception e) {
+                logger.error("Keystore file creation failed", e);
+            }
+            return;
+        }
+
+        // Existing stores can be shared deliberately. KeystoreFile retains their owner and site permissions.
+        try {
+            Path path = Path.of(keystorePath);
+            if (Files.getFileAttributeView(path, PosixFileAttributeView.class) != null) {
+                String permissions = PosixFilePermissions.toString(Files.getPosixFilePermissions(path));
+                if (!permissions.endsWith("------")) {
+                    logger.warn("Keystore file {} has permissions {}: group and others should have no access",
+                            keystorePath, permissions);
+                }
+            }
+        } catch (IOException | SecurityException e) {
+            logger.warn("Failed to read the permissions of keystore file {}", keystorePath, e);
+        }
+    }
+
     private void createKeystore(FilesystemKeystoreServiceOptions options) throws Exception {
         String keystorePath = options.getKeystorePath();
         char[] passwordChar = options.getKeystorePassword(this.cryptoService);
@@ -200,13 +223,7 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
     }
 
     private void updateKeystorePath(FilesystemKeystoreServiceOptions newOptions) {
-        if (!keystoreExists(newOptions.getKeystorePath())) {
-            try {
-                createKeystore(newOptions);
-            } catch (Exception e) {
-                logger.error("Keystore file creation failed", e);
-            }
-        }
+        createOrCheckKeystoreFile(newOptions);
 
         try {
             loadKeystore(newOptions);
