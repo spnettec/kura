@@ -14,6 +14,7 @@
 package org.eclipse.kura.emulator.watchdog;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -35,7 +36,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
 
     private static final Logger logger = LoggerFactory.getLogger(WatchdogServiceImpl.class);
 
-    private static List<CriticalServiceImpl> criticalServiceList;
+    private final List<CriticalServiceImpl> criticalServiceList = new ArrayList<>();
 
     private Map<String, Object> properties;
     private ScheduledExecutorService executor;
@@ -51,7 +52,9 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         } else {
             logger.debug("activating WatchdogService with {}", properties.toString());
         }
-        criticalServiceList = new ArrayList<>();
+        synchronized (criticalServiceList) {
+            criticalServiceList.clear();
+        }
         this.enabled = false;
 
         // clean up if this is not our first run
@@ -89,7 +92,9 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             }
         }
         this.executor = null;
-        criticalServiceList = null;
+        synchronized (criticalServiceList) {
+            criticalServiceList.clear();
+        }
     }
 
     public synchronized void updated(Map<String, Object> properties) {
@@ -134,13 +139,28 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
 
     @Override
     public void registerCriticalComponent(CriticalComponent criticalComponent) {
-        final CriticalServiceImpl service = new CriticalServiceImpl(criticalComponent.getCriticalComponentName(),
-                criticalComponent.getCriticalComponentTimeout());
+        if (criticalComponent == null) {
+            throw rejectRegistration("the critical component is null");
+        }
+        final String name = criticalComponent.getCriticalComponentName();
+        if (name == null || name.isBlank()) {
+            throw rejectRegistration(
+                    "the critical component " + criticalComponent.getClass().getName() + " has a null or blank name");
+        }
+        final int timeout = criticalComponent.getCriticalComponentTimeout();
+        if (timeout <= 0) {
+            throw rejectRegistration("the critical component '"
+                    + name
+                    + "' has a timeout of "
+                    + timeout
+                    + " ms, it must be greater than 0");
+        }
+        final CriticalServiceImpl service = new CriticalServiceImpl(criticalComponent, name, timeout);
         synchronized (criticalServiceList) {
             // avoid to add same component twice (eg in case of a package updating)
             boolean existing = false;
             for (CriticalServiceImpl csi : criticalServiceList) {
-                if (criticalComponent.getCriticalComponentName().compareTo(csi.getName()) == 0) {
+                if (name.compareTo(csi.getName()) == 0) {
                     existing = true;
                 }
             }
@@ -149,36 +169,67 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             }
         }
 
-        logger.debug("Added {} , with timeout = {}, list contains {} critical services",
-                criticalComponent.getCriticalComponentName(), criticalComponent.getCriticalComponentTimeout(),
+        logger.debug(
+                "Added {} , with timeout = {}, list contains {} critical services",
+                name,
+                timeout,
                 criticalServiceList.size());
+    }
+
+    private static IllegalArgumentException rejectRegistration(final String reason) {
+        final String message = "Critical component registration rejected: " + reason;
+        logger.error(message);
+        return new IllegalArgumentException(message);
+    }
+
+    // Use the registration snapshot for known instances. Legacy emulator clients may pass a new
+    // object with the same name on bundle replacement.
+    private CriticalServiceImpl findRegistration(CriticalComponent component) {
+        for (CriticalServiceImpl service : criticalServiceList) {
+            if (service.getCriticalComponent() == component) {
+                return service;
+            }
+        }
+        String name = component.getCriticalComponentName();
+        for (CriticalServiceImpl service : criticalServiceList) {
+            if (service.getName().equals(name)) {
+                return service;
+            }
+        }
+        return null;
     }
 
     @Override
     public void unregisterCriticalComponent(CriticalComponent criticalComponent) {
         synchronized (criticalServiceList) {
-            for (int i = 0; i < criticalServiceList.size(); i++) {
-                if (criticalComponent.getCriticalComponentName().compareTo(criticalServiceList.get(i).getName()) == 0) {
-                    criticalServiceList.remove(i);
-                    logger.debug("Critical service {} removed, {}", criticalComponent.getCriticalComponentName(),
-                            System.currentTimeMillis());
-                }
+            CriticalServiceImpl service = findRegistration(criticalComponent);
+            if (service != null) {
+                criticalServiceList.remove(service);
+                logger.debug("Critical service {} removed", service.getName());
             }
         }
     }
 
     @Override
     public List<CriticalComponent> getCriticalComponents() {
-        return null;
+        final List<CriticalServiceImpl> services = criticalServiceList;
+        final List<CriticalComponent> result = new ArrayList<>();
+        synchronized (services) {
+            for (CriticalServiceImpl csi : services) {
+                if (csi.getCriticalComponent() != null) {
+                    result.add(csi.getCriticalComponent());
+                }
+            }
+        }
+        return Collections.unmodifiableList(result);
     }
 
     @Override
     public void checkin(CriticalComponent criticalService) {
         synchronized (criticalServiceList) {
-            for (CriticalServiceImpl csi : criticalServiceList) {
-                if (criticalService.getCriticalComponentName().compareTo(csi.getName()) == 0) {
-                    csi.update();
-                }
+            CriticalServiceImpl service = findRegistration(criticalService);
+            if (service != null) {
+                service.update();
             }
         }
     }
