@@ -7,11 +7,9 @@ import static java.nio.file.StandardCopyOption.COPY_ATTRIBUTES;
 import static java.nio.file.StandardCopyOption.REPLACE_EXISTING;
 import static java.nio.file.StandardOpenOption.CREATE;
 import static java.nio.file.StandardOpenOption.READ;
-import static java.nio.file.StandardOpenOption.TRUNCATE_EXISTING;
 import static java.nio.file.StandardOpenOption.WRITE;
 
 import java.io.IOException;
-import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
@@ -29,6 +27,8 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.Set;
+
+import org.eclipse.kura.util.file.StagedFileWrite;
 
 /** Captures the identity of a loaded store so a stale writer cannot replace a newer publication. */
 final class KeystoreFile {
@@ -156,7 +156,7 @@ final class KeystoreFile {
         }
     }
 
-    private void writeStaged(Path staged, KeyStore store, char[] password, String encrypted, String pid)
+    private void writeStaged(StagedFileWrite transaction, Path staged, KeyStore store, char[] password, String encrypted, String pid)
             throws IOException, KeyStoreException, NoSuchAlgorithmException, CertificateException {
         if (this.original == null) {
             Files.createFile(staged, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
@@ -170,9 +170,8 @@ final class KeystoreFile {
                 throw new IOException("Cannot preserve keystore ownership or permissions");
             }
         }
-        try (FileChannel output = FileChannel.open(staged, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS)) {
-            store.store(Channels.newOutputStream(output), password);
-            output.force(true);
+        try (var output = transaction.open(staged)) {
+            store.store(output, password);
         }
         if (this.original == null) {
             Files.createLink(this.target, staged);
@@ -271,7 +270,8 @@ final class KeystoreFile {
             throws IOException, KeyStoreException, NoSuchAlgorithmException, CertificateException {
         Path dir = workspace(true);
         Path staged = dir.resolve("store");
-        try (FileChannel directory = FileChannel.open(this.target.getParent(), READ);
+        try (var transaction = new StagedFileWrite();
+                FileChannel directory = FileChannel.open(this.target.getParent(), READ);
                 FileChannel guard = FileChannel.open(dir.resolve("lock"), Set.of(CREATE, WRITE, NOFOLLOW_LINKS),
                         PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")));
                 FileLock lock = guard.tryLock()) {
@@ -281,7 +281,7 @@ final class KeystoreFile {
             directory.force(true);
             KeystoreFile current = prepare(staged);
             try {
-                current.writeStaged(staged, store, password, encrypted, pid);
+                current.writeStaged(transaction, staged, store, password, encrypted, pid);
                 directory.force(true);
             } finally {
                 Files.deleteIfExists(staged);

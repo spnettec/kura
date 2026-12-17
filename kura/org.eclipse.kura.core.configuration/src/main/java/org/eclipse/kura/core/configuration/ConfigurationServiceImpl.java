@@ -92,6 +92,7 @@ import org.eclipse.kura.crypto.CryptoService;
 import org.eclipse.kura.marshalling.Marshaller;
 import org.eclipse.kura.marshalling.Unmarshaller;
 import org.eclipse.kura.system.SystemService;
+import org.eclipse.kura.util.file.StagedFileWrite;
 import org.osgi.framework.Bundle;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.Constants;
@@ -2655,12 +2656,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             Path staging = posix ? Files.createTempFile(directory, ".snapshot-", ".part",
                     PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
                     : Files.createTempFile(directory, ".snapshot-", ".part");
-            try {
-                try (OutputStream raw = Files.newOutputStream(staging)) {
+            try (var transaction = new StagedFileWrite()) {
+                try (OutputStream raw = transaction.open(staging)) {
                     writer.write(raw);
-                }
-                try (FileChannel file = FileChannel.open(staging, StandardOpenOption.WRITE)) {
-                    file.force(true);
                 }
                 Files.move(staging, snapshot, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 if (posix) {

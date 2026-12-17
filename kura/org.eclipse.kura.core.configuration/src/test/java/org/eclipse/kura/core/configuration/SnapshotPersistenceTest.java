@@ -173,4 +173,38 @@ class SnapshotPersistenceTest {
         }
         assertFalse(Files.exists(directory.resolve("missing")));
     }
+
+    @Test
+    void interruptedSnapshotStreamsEachChunkOnlyOnce() throws Exception {
+        var properties = new Properties();
+        properties.setProperty("kura.snapshots.encrypt", "false");
+        var bytes = new byte[128 * 1024];
+        new java.util.Random(42L).nextBytes(bytes);
+        var service = new ConfigurationServiceImpl() {
+            int marshals;
+            @Override protected void marshal(OutputStream output, Object value) throws KuraException {
+                assertEquals(1, ++this.marshals);
+                try {
+                    output.write(bytes, 0, 8192);
+                    output.flush();
+                    Thread.currentThread().interrupt();
+                    output.write(bytes, 8192, bytes.length - 8192);
+                    Thread.currentThread().interrupt();
+                } catch (IOException e) {
+                    throw KuraException.internalError(e);
+                }
+            }
+        };
+        configure(service, properties, mock(CryptoService.class));
+        var configs = new XmlComponentConfigurations();
+        configs.setConfigurations(List.of(new ComponentConfigurationImpl("pid", null, Map.of())));
+        try {
+            Thread.currentThread().interrupt();
+            invoke(service, "writeSnapshot", new Class<?>[] {long.class, XmlComponentConfigurations.class}, 77L, configs);
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertArrayEquals(bytes, Files.readAllBytes(directory.resolve("snapshot_77.xml")));
+    }
 }

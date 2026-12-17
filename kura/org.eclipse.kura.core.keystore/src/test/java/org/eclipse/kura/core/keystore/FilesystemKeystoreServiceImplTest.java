@@ -309,8 +309,9 @@ public class FilesystemKeystoreServiceImplTest {
         assertFalse(entries.isEmpty());
     }
 
-    @Test
-    public void testDeleteEntry() throws GeneralSecurityException, IOException, KuraException {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    public void testDeleteEntry(boolean interrupted) throws GeneralSecurityException, IOException, KuraException {
         Map<String, Object> properties = new HashMap<>();
         properties.put(KEY_KEYSTORE_PATH, STORE_PATH);
         properties.put(KEY_KEYSTORE_PASSWORD, STORE_PASS);
@@ -326,7 +327,15 @@ public class FilesystemKeystoreServiceImplTest {
         keystoreService.setCryptoService(cryptoService);
         keystoreService.activate(componentContext, properties);
 
-        keystoreService.deleteEntry(DEFAULT_KEY_ALIAS);
+        try {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            keystoreService.deleteEntry(DEFAULT_KEY_ALIAS);
+            assertEquals(interrupted, Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
 
         Map<String, Entry> entries = keystoreService.getEntries();
         assertNotNull(entries);

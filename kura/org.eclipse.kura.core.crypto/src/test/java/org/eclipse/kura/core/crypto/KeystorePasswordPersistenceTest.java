@@ -161,4 +161,23 @@ class KeystorePasswordPersistenceTest {
         }
         noStagedFiles();
     }
+
+    @Test void interruptedUpdatePreservesBothEntriesAndTheInterruptStatus() throws Exception {
+        var store = new KeystorePasswordStore();
+        store.put(file(), "one", "enc1");
+        try {
+            Thread.currentThread().interrupt();
+            store.put(file(), "two", "enc2");
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        Properties values = new Properties();
+        try (var in = Files.newInputStream(file())) {
+            values.load(in);
+        }
+        assertEquals("enc1", values.getProperty("one"));
+        assertEquals("enc2", values.getProperty("two"));
+        noStagedFiles();
+    }
 }
