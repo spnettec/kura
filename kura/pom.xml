@@ -154,7 +154,6 @@
         <org.eclipse.kura.util.version>2.0.0-SNAPSHOT</org.eclipse.kura.util.version>
         <org.eclipse.kura.xml.marshaller.unmarshaller.provider.version>2.0.0-SNAPSHOT</org.eclipse.kura.xml.marshaller.unmarshaller.provider.version>
         <org.eclipse.kura.core.testutil.version>6.0.0-SNAPSHOT</org.eclipse.kura.core.testutil.version>
-        <org.eclipse.kura.test.version>6.0.0-SNAPSHOT</org.eclipse.kura.test.version>
     </properties>
     <dependencyManagement>
         <dependencies>
@@ -422,11 +421,6 @@
                 <groupId>org.eclipse.kura</groupId>
                 <artifactId>org.eclipse.kura.core.testutil</artifactId>
                 <version>${org.eclipse.kura.core.testutil.version}</version>
-            </dependency>
-            <dependency>
-                <groupId>org.eclipse.kura</groupId>
-                <artifactId>org.eclipse.kura.test</artifactId>
-                <version>${org.eclipse.kura.test.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
