@@ -42,6 +42,8 @@ public class CriticalComponentRebootTest {
 
     private long gracePeriodMs = LONG_GRACE_PERIOD_MS;
     private boolean rebootFails;
+    private boolean delayedReboot;
+    private int keepAlivesAtDispatch;
     private RebootTestDevice device;
     private RebootWatchdogServiceImpl svc;
     private int keepAlivesBeforeObservation;
@@ -71,6 +73,29 @@ public class CriticalComponentRebootTest {
         thenStateIs(WatchdogState.REBOOT_REQUESTED);
         thenWatchdogIsNotRefreshed();
         thenDeviceIsOpenAndArmed();
+    }
+
+    @Test
+    void zeroGraceStopsRefreshingAtDispatch() throws Exception {
+        givenGracePeriod(0);
+        givenWatchdogServiceActivated();
+        whenCriticalComponentTimesOut();
+        whenRebootIsRequested();
+        whenWatchdogIsObserved();
+        assertEquals(this.keepAlivesAtDispatch, this.device.getKeepAlives());
+        thenRebootIsRequestedOnlyOnce();
+    }
+
+    @Test
+    void commandWaitConsumesTheGracePeriod() throws Exception {
+        this.delayedReboot = true;
+        givenGracePeriod(100);
+        givenWatchdogServiceActivated();
+        whenCriticalComponentTimesOut();
+        whenRebootIsRequested();
+        whenWatchdogIsObserved();
+        assertEquals(this.keepAlivesAtDispatch, this.device.getKeepAlives());
+        thenRebootIsRequestedOnlyOnce();
     }
 
     @Test
@@ -109,6 +134,7 @@ public class CriticalComponentRebootTest {
         properties.put("enabled", true);
         properties.put("watchdogDevice", WATCHDOG_DEVICE);
         properties.put("pingInterval", PING_INTERVAL_MS);
+        properties.put("rebootGracePeriod", Math.toIntExact(this.gracePeriodMs));
         properties.put("rebootCauseFilePath", REBOOT_CAUSE_FILE);
         this.svc = new RebootWatchdogServiceImpl();
         this.svc.activate(properties);
@@ -240,6 +266,15 @@ public class CriticalComponentRebootTest {
 
         @Override
         protected synchronized void rebootSystem() throws KuraException {
+            keepAlivesAtDispatch = device.getKeepAlives();
+            if (delayedReboot) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            }
             this.rebootRequests++;
             notifyAll();
             if (CriticalComponentRebootTest.this.rebootFails) {

@@ -19,6 +19,9 @@ import java.util.Objects;
 
 public class WatchdogServiceOptions {
 
+    static final int DEFAULT_REBOOT_GRACE_PERIOD_MS = 300000;
+    static final int MIN_REBOOT_GRACE_PERIOD_MS = 0;
+    static final int MAX_REBOOT_GRACE_PERIOD_MS = 300000;
     static final int DEFAULT_PING_INTERVAL_MS = 10000;
     static final int MIN_PING_INTERVAL_MS = 1000;
     static final int MAX_PING_INTERVAL_MS = 60000;
@@ -40,6 +43,9 @@ public class WatchdogServiceOptions {
             "rebootCauseFilePath", "/opt/eclipse/kura/data/kura-reboot-cause");
     private static final ConfigurationProperty<Boolean> PROPERTY_FAIL_ON_UNAVAILABLE_DEVICE = new ConfigurationProperty<>(
             "failOnUnavailableDevice", false);
+
+    private static final ConfigurationProperty<Integer> PROPERTY_REBOOT_GRACE_PERIOD =
+            new ConfigurationProperty<>("rebootGracePeriod", DEFAULT_REBOOT_GRACE_PERIOD_MS);
 
     private static final String WD_ENABLED_TEMPORARY_FILE_PATH = "/tmp/watchdog";
 
@@ -69,6 +75,10 @@ public class WatchdogServiceOptions {
         return PROPERTY_PING_INTERVAL.get(this.properties);
     }
 
+    public int getRebootGracePeriod() {
+        return PROPERTY_REBOOT_GRACE_PERIOD.get(this.properties);
+    }
+
     public String getWatchdogDevice() {
         return PROPERTY_WD_DEVICE.get(this.properties);
     }
@@ -87,7 +97,7 @@ public class WatchdogServiceOptions {
 
     @Override
     public int hashCode() {
-        return Objects.hash(isEnabled(), getPingInterval(), getWatchdogDevice(), getRebootCauseFilePath(),
+        return Objects.hash(isEnabled(), getPingInterval(), getRebootGracePeriod(), getWatchdogDevice(), getRebootCauseFilePath(),
                 isFailOnUnavailableDevice(), getWatchdogMode());
     }
 
@@ -101,6 +111,7 @@ public class WatchdogServiceOptions {
         }
         WatchdogServiceOptions other = (WatchdogServiceOptions) obj;
         return isEnabled() == other.isEnabled() && Objects.equals(getPingInterval(), other.getPingInterval())
+                && getRebootGracePeriod() == other.getRebootGracePeriod()
                 && Objects.equals(getWatchdogDevice(), other.getWatchdogDevice())
                 && Objects.equals(getRebootCauseFilePath(), other.getRebootCauseFilePath())
                 && isFailOnUnavailableDevice() == other.isFailOnUnavailableDevice()

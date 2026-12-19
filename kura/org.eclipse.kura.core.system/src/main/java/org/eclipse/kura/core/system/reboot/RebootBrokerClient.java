@@ -40,6 +40,14 @@ public class RebootBrokerClient {
     }
 
     public Outcome request() {
+        return request(REPLY_TIMEOUT_SECONDS);
+    }
+
+    /** Shorten the local wait for time-critical callers. A timeout cannot disprove dispatch. */
+    public Outcome request(int timeoutSeconds) {
+        if (timeoutSeconds < 1 || timeoutSeconds > REPLY_TIMEOUT_SECONDS) {
+            throw new IllegalArgumentException("Invalid reboot helper deadline");
+        }
         if (Thread.currentThread().isInterrupted()) {
             return Outcome.NOT_STARTED;
         }
@@ -51,7 +59,7 @@ public class RebootBrokerClient {
         }
         try {
             helper.getOutputStream().close();
-            if (!helper.waitFor(REPLY_TIMEOUT_SECONDS, TimeUnit.SECONDS) || helper.exitValue() != 0) {
+            if (!helper.waitFor(timeoutSeconds, TimeUnit.SECONDS) || helper.exitValue() != 0) {
                 return Outcome.UNKNOWN;
             }
             try (var output = helper.getInputStream()) {

@@ -97,6 +97,16 @@ class RebootBrokerClientTest {
         assertEquals(Outcome.NOT_STARTED, client(process).request());
     }
 
+    @Test
+    void watchdogDeadlinePreservesUnknownAndDoesNotRetry() throws Exception {
+        Process process = helper();
+        when(process.waitFor(10, TimeUnit.SECONDS)).thenReturn(false);
+        when(process.isAlive()).thenReturn(true);
+        assertEquals(Outcome.UNKNOWN, client(process).request(10));
+        verify(process).waitFor(10, TimeUnit.SECONDS);
+        verify(process).destroyForcibly();
+    }
+
     private static Process helper() {
         Process process = mock(Process.class);
         when(process.getOutputStream()).thenReturn(OutputStream.nullOutputStream());

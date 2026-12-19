@@ -57,6 +57,16 @@
             default="/dev/watchdog"
             description="%devicePathDesc"/>
             
+        <AD id="rebootGracePeriod"
+            name="%rebootGracePeriod"
+            type="Integer"
+            cardinality="0"
+            required="true"
+            default="300000"
+            min="0"
+            max="300000"
+            description="%rebootGracePeriodDesc"/>
+
         <AD id="rebootCauseFilePath"
             name="%rebootCauseFilePath"
             type="String"

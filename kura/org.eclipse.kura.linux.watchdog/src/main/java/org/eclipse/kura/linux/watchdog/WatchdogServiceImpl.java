@@ -140,6 +140,11 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
                 WatchdogServiceOptions.MAX_PING_INTERVAL_MS, WatchdogServiceOptions.DEFAULT_PING_INTERVAL_MS, initial)) {
             return null;
         }
+        if (!acceptInterval(candidate, "rebootGracePeriod", WatchdogServiceOptions.MIN_REBOOT_GRACE_PERIOD_MS,
+                WatchdogServiceOptions.MAX_REBOOT_GRACE_PERIOD_MS, WatchdogServiceOptions.DEFAULT_REBOOT_GRACE_PERIOD_MS,
+                initial)) {
+            return null;
+        }
         return createOptions(candidate);
     }
 
@@ -527,7 +532,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
                 }
                 Thread.currentThread().setName(WATCHDOG_SERVICE_IMPL_NAME);
                 logger.warn("Retrying system reboot");
-                if (tryReboot() != RebootOutcome.NOT_STARTED) {
+                if (tryReboot(System.nanoTime()) != RebootOutcome.NOT_STARTED) {
                     cancelPollTask();
                 } else {
                     logger.error("System reboot failed. The system is running without hardware watchdog supervision");
@@ -748,9 +753,10 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             return;
         }
         setState(WatchdogState.REBOOT_REQUESTED, failureReason);
-        new RebootCauseFileWriter(currentOptions.getRebootCauseFilePath()).writeRebootCause(rebootCause);
+        long requestTime = System.nanoTime();
+        RebootCauseFileWriter.writeRebootCause(currentOptions.getRebootCauseFilePath(), rebootCause, Instant.now());
 
-        if (tryReboot() != RebootOutcome.NOT_STARTED) {
+        if (tryReboot(requestTime) != RebootOutcome.NOT_STARTED) {
             return;
         }
         if (this.device.get() != null) {
@@ -770,7 +776,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         }
     }
 
-    private synchronized RebootOutcome tryReboot() {
+    private synchronized RebootOutcome tryReboot(long requestTime) {
         if (this.stopping || this.rebootOutcome != RebootOutcome.NOT_STARTED) {
             return this.rebootOutcome;
         }
@@ -781,13 +787,14 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
         } catch (CommandNotStartedException e) {
             logger.error("System reboot command could not be started", e);
             return RebootOutcome.NOT_STARTED;
-        } catch (KuraException e) {
+        } catch (KuraException | RuntimeException e) {
             logger.error("System reboot outcome is unknown. The watchdog will preserve the original request", e);
             this.rebootOutcome = RebootOutcome.UNKNOWN;
         }
         // The command may already be acting. Allow a graceful shutdown, then
         // let the hardware watchdog cover a stalled reboot.
-        this.refreshDeadlineAfterRebootRequest = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(getGracePeriod());
+        this.refreshDeadlineAfterRebootRequest = requestTime
+                + TimeUnit.MILLISECONDS.toNanos(this.options.getRebootGracePeriod());
         return this.rebootOutcome;
     }
 
@@ -817,7 +824,7 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
     }
 
     protected RebootBrokerClient.Outcome requestBrokerReboot() {
-        return this.rebootBroker.request();
+        return this.rebootBroker.request(10);
     }
 
     protected void runCommand(String command) throws KuraException {
@@ -828,12 +835,19 @@ public class WatchdogServiceImpl implements WatchdogService, ConfigurableCompone
             throw new CommandNotStartedException(e);
         }
         try {
-            int exitCode = process.waitFor();
+            int timeoutSeconds = "sync".equals(command) ? 5 : 30;
+            if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                throw new KuraException(KuraErrorCode.PROCESS_EXECUTION_ERROR,
+                        new java.util.concurrent.TimeoutException("Watchdog command timed out: " + command));
+            }
+            int exitCode = process.exitValue();
             if (exitCode != 0) {
                 throw new KuraException(KuraErrorCode.OS_COMMAND_ERROR, command, exitCode);
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            process.destroyForcibly();
             throw new KuraException(KuraErrorCode.PROCESS_EXECUTION_ERROR, e);
         }
     }

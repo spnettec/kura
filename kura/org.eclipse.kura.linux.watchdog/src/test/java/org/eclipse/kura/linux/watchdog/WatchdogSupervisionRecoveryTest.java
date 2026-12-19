@@ -64,6 +64,26 @@ class WatchdogSupervisionRecoveryTest {
         assertEquals(0, service.reboots.get());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = { -1, 300001, Integer.MAX_VALUE })
+    void rebootGraceDefaultsAtStartupAndRejectsAnInvalidUpdate(int invalid) throws Exception {
+        service.activate(Map.of("rebootGracePeriod", invalid));
+        awaitUpdate();
+        assertEquals(300000, options().getRebootGracePeriod());
+        service.updated(Map.of("rebootGracePeriod", 0));
+        service.updated(Map.of("rebootGracePeriod", invalid, "enabled", true));
+        awaitUpdate();
+        assertEquals(0, options().getRebootGracePeriod());
+        assertFalse(options().isEnabled());
+        service.updated(Map.of("rebootGracePeriod", 300000));
+        awaitUpdate();
+        assertEquals(300000, options().getRebootGracePeriod());
+    }
+
+    private WatchdogServiceOptions options() throws Exception {
+        return (WatchdogServiceOptions) TestUtil.getFieldValue(service, "options");
+    }
+
     @Test void failedActivationIsVisibleAndCanRecover() throws Exception {
         service.failSwitch = true;
         service.activate(settings("next", 1000));
