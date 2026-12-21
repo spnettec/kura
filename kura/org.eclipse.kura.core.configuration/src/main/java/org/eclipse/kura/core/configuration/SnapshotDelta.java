@@ -57,7 +57,7 @@ final class SnapshotDelta {
         return directory.resolve("snapshot_" + id + ".delta");
     }
 
-    private static Path xml(Path directory, long id) {
+    static Path xml(Path directory, long id) {
         return directory.resolve("snapshot_" + id + ".xml");
     }
 

@@ -2823,17 +2823,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     }
 
     private File getSnapshotFile(long id) {
-        String configDir = getSnapshotsDirectory();
-
-        if (configDir == null) {
-            return null;
-        }
-
-        StringBuilder sbSnapshot = new StringBuilder(configDir);
-        sbSnapshot.append(File.separator).append("snapshot_").append(id).append(".xml");
-
-        String snapshot = sbSnapshot.toString();
-        return new File(snapshot);
+        String directory = getSnapshotsDirectory();
+        return directory == null ? null : SnapshotDelta.xml(Path.of(directory), id).toFile();
     }
 
     private void garbageCollectionOldSnapshots() {
@@ -3108,7 +3099,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
         try {
             var frame = SnapshotDelta.read(directory, id);
-            Path base = getSnapshotFile(frame.baseId()).toPath();
+            Path base = SnapshotDelta.xml(directory, frame.baseId());
             byte[] hash = SnapshotDelta.hash(base);
             if (!java.security.MessageDigest.isEqual(hash, frame.baseHash())) {
                 throw new IOException("Delta checkpoint checksum mismatch");
@@ -3127,26 +3118,16 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     }
 
     XmlComponentConfigurations loadEncryptedSnapshotFileContent(long snapshotID) throws KuraException {
-        String directory = getSnapshotsDirectory();
-        if (directory != null && Files.exists(SnapshotDelta.path(Path.of(directory), snapshotID),
-                LinkOption.NOFOLLOW_LINKS)) {
-            return readDelta(Path.of(directory), snapshotID).excluding(Set.of());
-        }
-        return readFullSnapshot(snapshotID);
-    }
-
-    private XmlComponentConfigurations readFullSnapshot(long snapshotID) throws KuraException {
+        // Resolve once so the delta probe, its checkpoint and the full-file fallback use the same directory.
         String configDir = getSnapshotsDirectory();
-
         if (configDir == null) {
-            throw new KuraException(KuraErrorCode.CONFIGURATION_SNAPSHOT_NOT_FOUND,
-                    configDir != null ? configDir : "null");
+            throw new KuraException(KuraErrorCode.CONFIGURATION_SNAPSHOT_NOT_FOUND, "null");
         }
-
-        StringBuilder sbSnapshot = new StringBuilder(configDir);
-        sbSnapshot.append(File.separator).append("snapshot_").append(snapshotID).append(".xml");
-
-        String snapshot = sbSnapshot.toString();
+        Path directory = Path.of(configDir);
+        if (Files.exists(SnapshotDelta.path(directory, snapshotID), LinkOption.NOFOLLOW_LINKS)) {
+            return readDelta(directory, snapshotID).excluding(Set.of());
+        }
+        File snapshot = SnapshotDelta.xml(directory, snapshotID).toFile();
         if (!encryptedSnapshots()) {
             XmlComponentConfigurations xmlConfigs = null;
 
