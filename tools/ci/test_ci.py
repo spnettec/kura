@@ -80,11 +80,16 @@ class WorkspaceEntryTest(unittest.TestCase):
         self.mvn = self.workspace / "mvn"
         self.version("3.10.0", "21.0.12")
         self.env = {**os.environ, "MVN": str(self.mvn), "CI_MARKER": str(self.marker)}
+        self.env.pop("KURA_UI_MODE", None)
+        self.env.pop("KURA_BUILD_SCOPE", None)
         for repo in ("kura-position", "kura-opcua", "kura-deployment", "kura-networking", "kura-wires",
                      "kura-cloud", "kura-camel", "kura-artemis", "kura-container", "kura-triton",
                      "kura-management-ui", "kura-yofc-runtime", "yofc-iot"):
             (self.workspace / repo).mkdir()
             (self.workspace / repo / "pom.xml").touch()
+        self.frontend = self.workspace / "kura-management-ui/bundles/org.eclipse.kura.web.react/frontend.sh"
+        self.frontend.parent.mkdir(parents=True)
+        self.frontend.write_text('test "$1" = --check\n')
 
     def version(self, maven, java):
         self.mvn.write_text(f"#!/bin/sh\nprintf 'Apache Maven {maven}\\nJava version: {java}, vendor: fixture\\n'\n")
@@ -100,11 +105,78 @@ class WorkspaceEntryTest(unittest.TestCase):
         self.assertEqual(2, self.run_entry().returncode)
         self.assertFalse(self.marker.exists())
 
+    def test_base_preflight_and_build_do_not_require_customer_checkouts(self):
+        for repo in ("kura-yofc-runtime", "yofc-iot"):
+            shutil.rmtree(self.workspace / repo)
+        self.assertEqual(2, self.run_entry("--check").returncode)
+        self.env["KURA_BUILD_SCOPE"] = "base"
+        result = self.run_entry("--check")
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertNotIn("PLC4X", result.stdout)
+        self.assertFalse(self.marker.exists())
+        (self.workspace / "kura-wires/pom.xml").unlink()
+        self.assertEqual(2, self.run_entry("--check").returncode)
+        self.env["KURA_BUILD_SCOPE"] = "other"
+        self.assertIn("KURA_BUILD_SCOPE", self.run_entry("--check").stderr)
+
+    def test_release_plan_separates_the_base_and_complete_idea_workspace(self):
+        build = TOOLS.parents[1] / "build-all.sh"
+        local = self.root / build.name
+        shutil.copy2(build, local)
+        (self.workspace / "kura-docker").mkdir()
+        (self.workspace / "kura-docker/pom.xml").touch()
+        # Record Maven calls and the two image tags without contacting a Docker daemon.
+        docker = self.workspace / "docker"
+        docker.write_text('#!/bin/sh\ntest "$1" = tag\n')
+        docker.chmod(0o755)
+        self.mvn.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CI_MARKER"\n')
+        (self.frontend.parent / "build.sh").write_text(
+            'printf "UI %s %s\\n" "$WITH_REACT_DEB" "$KURA_UI_MODE" >> "$CI_MARKER"\n')
+        self.env.update(BUILD_DOCKER="1", RUN_IT="0", PATH=str(self.workspace) + os.pathsep + self.env["PATH"])
+
+        def invoke():
+            self.marker.unlink(missing_ok=True)
+            return subprocess.run(["bash", str(local)], env=self.env, capture_output=True, text=True)
+
+        self.assertEqual(0, invoke().returncode)
+        full = self.marker.read_text()
+        for repo in ("kura-yofc-runtime", "yofc-iot", "kura-dev-runtime"):
+            self.assertIn("/" + repo + "/pom.xml", full)
+        self.assertNotIn("-Ddist.dp.skip=true", full)
+        self.env["KURA_BUILD_SCOPE"] = "base"
+        for repo in ("kura-yofc-runtime", "yofc-iot"):
+            shutil.rmtree(self.workspace / repo)
+        self.assertEqual(0, invoke().returncode)
+        base = self.marker.read_text()
+        self.assertIn("UI 1 react", base)
+        self.assertIn("/kura/distrib/pom.xml", base)
+        self.assertIn("/kura-deployment/pom.xml", base)
+        for repo in ("kura-yofc-runtime", "yofc-iot", "kura-dev-runtime"):
+            self.assertNotIn("/" + repo + "/pom.xml", base)
+        images = [line for line in base.splitlines() if "/kura-docker/pom.xml" in line]
+        self.assertEqual(2, len(images))
+        self.assertTrue(all("-Ddist.dp.skip=true" in line for line in images))
+        for scope in ("workspace", "misspelled"):
+            self.env["KURA_BUILD_SCOPE"] = scope
+            self.assertEqual(2, invoke().returncode)
+            self.assertFalse(self.marker.exists())
+
     def test_wrong_toolchain_fails_before_build(self):
         self.version("3.9.6", "21.0.12")
         self.assertEqual(2, self.run_entry().returncode)
         self.version("3.10.0", "17.0.1")
         self.assertEqual(2, self.run_entry().returncode)
+        self.assertFalse(self.marker.exists())
+
+    def test_missing_console_inputs_stop_default_and_dual_only(self):
+        self.frontend.write_text("exit 8\n")
+        self.assertEqual(8, self.run_entry("--check").returncode)
+        self.env["KURA_UI_MODE"] = "dual"
+        self.assertEqual(8, self.run_entry().returncode)
+        self.env["KURA_UI_MODE"] = "web2"
+        self.assertEqual(0, self.run_entry("--check").returncode)
+        self.env["KURA_UI_MODE"] = "unknown"
+        self.assertEqual(2, self.run_entry("--check").returncode)
         self.assertFalse(self.marker.exists())
 
     def test_jdk21_and_newer_including_early_access_pass_read_only_preflight(self):

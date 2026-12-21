@@ -16,11 +16,45 @@ kura-dev-runtime/run.sh --no-build
 KURA_MAVEN_REPO=/absolute/path/to/repository kura-dev-runtime/run.sh
 ```
 
-IDEA 从仓库根 POM 导入，在 Maven 面板启用 `workspace` profile，配置项目 JDK 21，选择共享的 `Kura macOS` 或 `Kura Linux`，点击 Run/Debug。启动前 Maven 组装失败会阻止启动。业务代码由 bundle 自己的类加载器加载，可在激活和业务方法设断点。
+## 在 IntelliJ IDEA 调试
+
+1. 从仓库根 POM 导入项目，在 Maven 面板启用 `workspace`，把项目和 Maven 的 JDK 都设为 21。
+2. 在 macOS 上选择项目共享的 **Kura macOS**，点击 Debug。运行前 Maven 任务显式选择 `-Dkura.dev.ui=react -Dkura.ui.reactOnly=true`，同时保留 YOFC 运行库和业务 Bundle。可在业务方法或组件激活处设置断点。组装失败时 IDEA 会停止启动。
+3. 等待 Jetty 启动后打开 [React 控制台](https://localhost:8443/console/)。使用该开发目录的网关账号登录。查看「服务 → 新建组件」确认工厂，或在「OSGi 清单」中检查具体 Bundle。旧的 `/admin/auth` 和 `/admin/console` 书签会跳到 React。
+4. 如果使用自定义端口，以 `target/runtime/launch.json` 中的 `KURA_HTTPS_PORT` 为准。不要使用 HTTP 或要求客户端证书的端口进行普通密码登录。若工具栏仍指向旧个人配置，切换到项目中的 `.run/Kura macOS.run.xml`。
+
+首次准备空数据目录时，JDK 的 `keytool` 为本机生成有效期为一年的自签名 HTTPS 证书，适用于 `localhost`、`127.0.0.1` 和 `::1`。开发机默认不信任这张证书，先核对本机证书。原有快照和密钥库会保留。若有密钥库却缺少对应快照，恢复配套快照或另选一个空的 `KURA_DEV_HOME`。
+
+React 使用 REST 会话。旧开发快照若缺少 REST 端口或沿用设备的 `443,4443`，组装时会新增一份编号快照，使 `RestService.allowed.ports` 与两个 HTTPS 监听端口一致。原快照不会被覆盖。自定义限制会保留，若登录请求返回 404，请核对 `org.eclipse.kura.internal.rest.provider.RestService` 的 `allowed.ports` 并重新组装。仅基础发行时在仓库根目录运行 `KURA_BUILD_SCOPE=base BUILD_DOCKER=0 ./build-all.sh`，该模式跳过业务模块和 IDEA 运行集。
 
 共享应用启动配置同时传入 `-DskipTests -DskipITs`：Surefire 和 Failsafe 3.6 分别使用
 这两个开关。即使 Maven 面板同时选中了 `osgi-it`，启动前仍只做增量打包。
 测试验收另外执行 `mvn -Posgi-it verify` 或 `RUN_TESTS=1 RUN_IT=1 ./build-all.sh`。
+
+## 本机控制台模式
+
+工作空间、IDEA 默认收集的运行集和 `run.sh` 都使用纯 React。兼容版同时提供 React 和 Web2。需要旧 GWT 页面、RPC 或原站点定制时显式选择 `dual`。可在构建时指定 `KURA_UI_MODE`，启动脚本的 `--ui` 优先。
+
+```sh
+# 仓库根目录，先停止使用同一开发目录的旧进程
+KURA_MAVEN_REPO="$HOME/.m2/repository" kura-dev-runtime/run.sh
+# 兼容版
+KURA_MAVEN_REPO="$HOME/.m2/repository" kura-dev-runtime/run.sh --ui dual
+# 复用上一次组装的双入口运行集
+kura-dev-runtime/run.sh --no-build --ui dual
+```
+
+| 模式 | Maven 根 POM 选择参数 | 入口 |
+| --- | --- | --- |
+| 默认 `react` | `-Pworkspace` | `/console/`。旧登录与控制台书签跳转到 React。 |
+| 兼容 `dual` | `-Pworkspace,web2-compat -Dkura.dev.ui=dual` | `/console/` 和 `/admin/auth` |
+| 历史 `web2` | `-Pworkspace -Dkura.ui.reactOnly=false -Dkura.dev.ui=web2` | 仅 Web2，无需 React 源码或 Node.js。 |
+
+将对应参数用于本文开头的 `-pl :kura-workspace,:kura-dev-runtime -am install` 命令。带 React 的模式在同一轮 Maven 构建中组装页面资源。使用相邻的 `kura-management-console/frontend/react` 和 Node.js 24.15.0、npm，或提供 `KURA_EMBEDDED_ZIP` 绝对路径和可信的 `KURA_EMBEDDED_SHA256`。IDEA 构建前任务也需要能访问这些输入。
+
+复用运行集时把 `--no-build` 放在首位并选对版本。运行集清单与目标模式不一致时先重新组装。不要清理正在运行的 `target/runtime`。
+
+完整构建和回退说明见工作空间的 `kura-management-ui/docs/react-console-20261220/deployment.md`。
 
 ## 独立 agent 的 Netplan 网络配置
 

@@ -22,6 +22,14 @@ It neither guesses remote URLs/credentials nor silently switches sibling branche
 Missing siblings fail preflight before cleaning/building. The selected revision
 and dirty state of each repository are included in the report summary.
 
+The default gateway UI is React. The read-only preflight checks `ar` and the
+inputs for the selected variant. For `react` and `dual`, provision a matching
+`kura-management-console/frontend/react` checkout with Node.js 24.15.0 and npm,
+or supply an absolute `KURA_EMBEDDED_ZIP` and its trusted `KURA_EMBEDDED_SHA256`.
+The latter is checked in memory. Set `KURA_UI_MODE=dual` for the Web2 compatibility
+job. The optional `web2` job needs no React inputs. The workspace build checks
+the generated UI deb against the selected mode before continuing.
+
 Set `JAVA_HOME`, put Maven 3.10 on PATH or set `MVN` to its executable, and provide
 Python 3.8 or newer and Git. Optionally set `KURA_CI_AGENT_LABEL` to an actual
 configured Jenkins label; no new agent/tool installation name is presumed. Use a
@@ -31,7 +39,12 @@ Never point the build at the user's active IDEA/runtime checkout. Set
 assembly otherwise prepares the default personal profile even without launching
 the application. Keep the same profile environment for assembly and launch.
 
-PLC4X remains an explicit independently built prerequisite. Install the matching
+For a base gateway job, export `KURA_BUILD_SCOPE=base` for both preflight and
+build. This excludes `kura-yofc-runtime`, `yofc-iot`, the complete development
+runtime and the PLC4X prerequisite. Preflight and test reporting use the same
+repository set. The default `workspace` job keeps the full set of modules.
+
+For the full workspace, PLC4X is an independently built prerequisite. Install the matching
 source-built PLC4X artifacts in the selected Maven repository first. Preflight
 checks the toolchain/layout only; it does not claim to verify that cache content.
 Set `KURA_MAVEN_REPO=/absolute/cache` consistently for that prerequisite and this
@@ -40,6 +53,7 @@ workspace build. This entry does not expand PLC4X or YOFC tests.
 ```sh
 bash tools/ci/verify-workspace.sh --check  # read-only toolchain/layout check
 bash tools/ci/verify-workspace.sh         # full build in the dedicated checkout
+KURA_BUILD_SCOPE=base bash tools/ci/verify-workspace.sh --check  # base job
 ```
 
 ## Test evidence

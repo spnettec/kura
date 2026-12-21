@@ -16,12 +16,27 @@ printf '%s\n' "$version"
     || { echo 'CI requires Maven to run on JDK 21 or newer' >&2; exit 2; }
 command -v python3 >/dev/null
 repos=(kura-position kura-opcua kura-deployment kura-networking kura-wires kura-cloud
-       kura-camel kura-artemis kura-container kura-triton kura-management-ui kura-yofc-runtime yofc-iot)
+       kura-camel kura-artemis kura-container kura-triton kura-management-ui)
+case "${KURA_BUILD_SCOPE:-workspace}" in
+    workspace) repos+=(kura-yofc-runtime yofc-iot) ;;
+    base) ;;
+    *) echo 'KURA_BUILD_SCOPE must be workspace or base' >&2; exit 2 ;;
+esac
 for repo in "${repos[@]}"; do
     [[ -f "$ROOT/../$repo/pom.xml" ]] || { echo "Missing prepared sibling checkout: $repo" >&2; exit 2; }
 done
+command -v ar >/dev/null || { echo 'Missing ar for checking the UI deb' >&2; exit 2; }
+case "${KURA_UI_MODE:-react}" in
+    react|dual)
+        sh "$ROOT/../kura-management-ui/bundles/org.eclipse.kura.web.react/frontend.sh" --check ;;
+    web2) ;;
+    *) echo 'KURA_UI_MODE must be react, dual or web2' >&2; exit 2 ;;
+esac
 if [[ "${1:-}" == --check ]]; then
-    echo 'Toolchain and workspace layout passed; PLC4X artifacts must already be installed in the selected Maven repository.'
+    echo 'Toolchain and workspace layout passed.'
+    if [[ "${KURA_BUILD_SCOPE:-workspace}" == workspace ]]; then
+        echo 'PLC4X artifacts must already be installed in the selected Maven repository.'
+    fi
     exit 0
 fi
 mkdir -p "$ROOT/target/ci"

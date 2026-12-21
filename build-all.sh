@@ -14,14 +14,22 @@
 #     Eurotech
 #
 
-# Complete Kura/YOFC workspace build. PLC4X is an independent prerequisite:
-# install its required JARs into the same Maven repository before running this script.
+# The complete workspace includes the customer application and IDEA simulator.
+# KURA_BUILD_SCOPE=base builds the gateway without either or the PLC4X prerequisite.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MVN="${MVN:-mvn}"
 RUN_TESTS="${RUN_TESTS:-0}"
 RUN_IT="${RUN_IT:-0}"
 BUILD_DOCKER="${BUILD_DOCKER:-1}"
+KURA_BUILD_SCOPE="${KURA_BUILD_SCOPE:-workspace}"
+# React is the release default. Opt in to the GWT client with dual, or
+# select web2 for a legacy build without Node or the React checkout.
+KURA_UI_MODE="${KURA_UI_MODE:-react}"
+case "$KURA_UI_MODE" in
+    dual|react|web2) ;;
+    *) echo "KURA_UI_MODE must be dual, react or web2" >&2; exit 2 ;;
+esac
 KURA_BUILD_QUALIFIER="${KURA_BUILD_QUALIFIER:-$(date -u +%Y%m%d%H%M%S)}"
 for flag in "$RUN_TESTS" "$RUN_IT" "$BUILD_DOCKER"; do
     [[ "$flag" == 0 || "$flag" == 1 ]] || { echo "Build flags must be 0 or 1" >&2; exit 2; }
@@ -36,8 +44,17 @@ if [[ "$RUN_TESTS" == 0 ]]; then
 fi
 args+=("$@")
 siblings=(kura-position kura-opcua kura-deployment kura-networking kura-wires kura-cloud
-          kura-camel kura-artemis kura-container kura-triton kura-management-ui kura-yofc-runtime)
-for repo in "${siblings[@]}" yofc-iot; do
+          kura-camel kura-artemis kura-container kura-triton kura-management-ui)
+case "$KURA_BUILD_SCOPE" in
+    workspace) siblings+=(kura-yofc-runtime) ;;
+    base) ;;
+    *) echo "KURA_BUILD_SCOPE must be workspace or base" >&2; exit 2 ;;
+esac
+required=("${siblings[@]}")
+if [[ "$KURA_BUILD_SCOPE" == workspace ]]; then
+    required+=(yofc-iot)
+fi
+for repo in "${required[@]}"; do
     [[ -f "$SCRIPT_DIR/../$repo/pom.xml" ]] || { echo "Required workspace repository missing: $SCRIPT_DIR/../$repo" >&2; exit 2; }
 done
 if [[ "$BUILD_DOCKER" == 1 && ! -f "$SCRIPT_DIR/../kura-docker/pom.xml" ]]; then
@@ -48,6 +65,20 @@ build() {
     local pom="$1"
     shift
     "$MVN" "${args[@]}" -f "$pom" "$@"
+}
+
+build_management_ui() {
+    echo "=== Local console: $KURA_UI_MODE ==="
+    WITH_REACT_DEB=1 KURA_UI_MODE="$KURA_UI_MODE" MVN="$MVN" \
+        bash "$SCRIPT_DIR/../kura-management-ui/bundles/org.eclipse.kura.web.react/build.sh" "${args[@]}"
+}
+
+build_image() {
+    if [[ "$KURA_BUILD_SCOPE" == base ]]; then
+        # Skip resolution as well as installation, even with a populated local repository.
+        set -- "$@" -Ddist.dp.skip=true
+    fi
+    build "$SCRIPT_DIR/../kura-docker/pom.xml" "$@"
 }
 
 # Bootstrap published parents/plugins before consumers are read, including on a cold repository.
@@ -63,7 +94,11 @@ fi
 # Each sibling's root already includes its own distrib/dp modules.
 for repo in "${siblings[@]}"; do
     echo "=== Stage 3: $repo ==="
-    build "$SCRIPT_DIR/../$repo/pom.xml" clean install
+    if [[ "$repo" == kura-management-ui ]]; then
+        build_management_ui
+    else
+        build "$SCRIPT_DIR/../$repo/pom.xml" clean install
+    fi
 done
 
 if [[ "$RUN_IT" == 1 ]]; then
@@ -71,24 +106,28 @@ if [[ "$RUN_IT" == 1 ]]; then
     build "$SCRIPT_DIR/kura-endpoint-tests/pom.xml" verify
 fi
 
-echo "=== Stage 4: YOFC applications (consumes independently installed PLC4X JARs) ==="
-if ! build "$SCRIPT_DIR/../yofc-iot/pom.xml" clean install; then
-    echo "YOFC build failed. If PLC4X artifacts are missing, build plc4x-yofc separately into the same Maven repository." >&2
-    exit 1
+if [[ "$KURA_BUILD_SCOPE" == workspace ]]; then
+    echo "=== Stage 4: YOFC applications (consumes independently installed PLC4X JARs) ==="
+    if ! build "$SCRIPT_DIR/../yofc-iot/pom.xml" clean install; then
+        echo "YOFC build failed. If PLC4X artifacts are missing, build plc4x-yofc separately into the same Maven repository." >&2
+        exit 1
+    fi
 fi
 
-echo "=== Stage 5: core distribution and standalone development runtime ==="
+echo "=== Stage 5: core distribution ($KURA_BUILD_SCOPE) ==="
 build "$SCRIPT_DIR/kura/distrib/pom.xml" clean install
-build "$SCRIPT_DIR/kura-dev-runtime/pom.xml" clean install
+if [[ "$KURA_BUILD_SCOPE" == workspace ]]; then
+    build "$SCRIPT_DIR/kura-dev-runtime/pom.xml" "-Dkura.dev.ui=$KURA_UI_MODE" clean install
+fi
 
 if [[ "$BUILD_DOCKER" == 1 ]]; then
     echo "=== Stage 6: Docker ARM64 and AMD64 images ==="
     # A deb has an architecture-specific USB fragment. Build the matching deb
     # before each image instead of reusing the host architecture's artifact.
     build "$SCRIPT_DIR/kura/distrib/pom.xml" install -Parch-aarch64,!arch-x86_64
-    build "$SCRIPT_DIR/../kura-docker/pom.xml" clean install -Ddocker.platform=linux/arm64
+    build_image clean install -Ddocker.platform=linux/arm64
     docker tag kura-alpine:latest kura-alpine:latest-arm64
     build "$SCRIPT_DIR/kura/distrib/pom.xml" clean install -Parch-x86_64,!arch-aarch64
-    build "$SCRIPT_DIR/../kura-docker/pom.xml" install -Ddocker.platform=linux/amd64
+    build_image install -Ddocker.platform=linux/amd64
     docker tag kura-alpine:latest kura-alpine:latest-amd64
 fi

@@ -17,7 +17,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 from xml.dom import minidom
 from xml.parsers.expat import ExpatError
-from generate_pom import filename
+from generate_pom import DEFAULT_UI, UI_MODES, filename, selected_bundles
 from network_profiles import PROVIDERS, profile_spec
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,6 +48,7 @@ def data_home(profile, network_provider='none'):
 
 PORT_PROPERTIES = {'KURA_HTTP_PORT': 'http.ports', 'KURA_HTTPS_PORT': 'https.ports',
                    'KURA_CLIENT_AUTH_PORT': 'https.client.auth.ports'}
+REST_PID = 'org.eclipse.kura.internal.rest.provider.RestService'
 
 
 def snapshot(home, directory='user/snapshots'):
@@ -92,12 +93,56 @@ def ports(home=None):
     return result
 
 
-def apply_port_overrides(home, values):
-    if not any(key in os.environ for key in PORT_PROPERTIES):
+def align_rest_ports(document, http, values):
+    # React uses the REST session on Jetty's HTTPS ports. Legacy development homes
+    # either omitted this property or inherited the appliance defaults (443, 4443).
+    def elements(parent, name):
+        return [node for node in parent.getElementsByTagName('*') if node.localName == name]
+
+    def rest_config(doc):
+        return next((c for c in elements(doc, 'configuration') if c.getAttribute('pid') == REST_PID), None)
+
+    def allowed(config):
+        return next((p for p in elements(config, 'property') if p.getAttribute('name') == 'allowed.ports'), None)
+
+    config = rest_config(document)
+    ports = allowed(config) if config is not None else None
+    desired = [str(values['KURA_HTTPS_PORT']), str(values['KURA_CLIENT_AUTH_PORT'])]
+    if ports is not None:
+        current = [node.firstChild.nodeValue for node in elements(ports, 'value') if node.firstChild]
+        previous = [node.firstChild.nodeValue for name in ('https.ports', 'https.client.auth.ports')
+                    if name in http for node in elements(http[name], 'value') if node.firstChild]
+        if not current or current == desired or current not in (['443', '4443'], previous):
+            return False  # Preserve custom restrictions, including a deliberately empty list.
+
+    template = minidom.parse(str(ROOT / 'src/main/resources/snapshot_0.xml'))
+    replacement = document.importNode(rest_config(template), True)
+    for node, value in zip(elements(allowed(replacement), 'value'), desired):
+        node.firstChild.nodeValue = value
+    if config is None:
+        parent, new = document.documentElement, replacement
+    else:
+        sections = elements(config, 'properties')
+        if len(sections) != 1:
+            raise ValueError('Cannot align development HTTPS ports: invalid RestService properties')
+        parent, new = sections[0], allowed(replacement)
+    if parent.prefix != new.prefix:
+        new.setAttribute('xmlns:esf', new.namespaceURI)
+    if ports is None:
+        parent.appendChild(new)
+    else:
+        parent.replaceChild(new, ports)
+    return True
+
+
+def apply_port_overrides(home, values, react=False):
+    if not react and not any(key in os.environ for key in PORT_PROPERTIES):
         return
     path, document = snapshot(home)
+    if document is None:
+        raise ValueError('No readable development snapshot, restore it or choose a fresh KURA_DEV_HOME')
     properties = http_properties(document)
-    changed = False
+    changed = react and align_rest_ports(document, properties, values)
     for key, name in PORT_PROPERTIES.items():
         if key not in os.environ:
             continue
@@ -112,8 +157,10 @@ def apply_port_overrides(home, values):
         ids = [int(m.group(1)) for p in path.parent.iterdir()
                if (m := re.fullmatch(r'snapshot_(\d+)\.xml(?:\.bad)?', p.name))]
         destination = path.parent / f'snapshot_{max(ids) + 1}.xml'
-        with os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as stream:
+        with tempfile.NamedTemporaryFile(dir=path.parent) as stream:
             stream.write(document.toxml(encoding='utf-8'))
+            stream.flush()
+            os.link(stream.name, destination)
 
 
 def check_ports(values):
@@ -156,6 +203,38 @@ def guard(profile=None, network_provider=None):
 
 
 
+def seed_https(security, seed, text, password):
+    # Jetty can listen with an empty keystore, but the first TLS handshake then fails.
+    store = security / 'httpskeystore.ks'
+    if store.is_symlink() or store.exists():
+        raise ValueError(f'Existing HTTPS keystore without a snapshot: {store}. '
+                         'Restore the matching snapshot or choose a fresh KURA_DEV_HOME.')
+    keytool = Path(os.environ['JAVA_HOME']) / 'bin/keytool' if os.environ.get('JAVA_HOME') else 'keytool'
+    with tempfile.TemporaryDirectory(dir=security) as tmp:
+        generated = Path(tmp) / store.name
+        result = subprocess.run([
+            keytool, '-genkeypair', '-alias', 'localhost', '-keyalg', 'RSA', '-keysize', '2048',
+            '-dname', 'CN=localhost, OU=Kura Development', '-validity', '365',
+            '-ext', 'SAN=dns:localhost,ip:127.0.0.1,ip:::1', '-ext', 'EKU=serverAuth',
+            '-storetype', 'PKCS12', '-keystore', str(generated), '-storepass:env', 'KURA_DEV_STOREPASS',
+            '-noprompt'], env={**os.environ, 'KURA_DEV_STOREPASS': password},
+            stdin=subprocess.DEVNULL, capture_output=True)
+        if result.returncode:
+            raise ValueError('Failed to generate the development HTTPS certificate with JDK keytool')
+        generated.chmod(0o600)
+        # Publish only complete files and never replace a concurrent initializer's data.
+        with tempfile.NamedTemporaryFile(mode='w', dir=seed.parent, encoding='utf-8') as snapshot:
+            snapshot.write(text)
+            snapshot.flush()
+            os.link(generated, store)
+            try:
+                os.link(snapshot.name, seed)
+            except OSError:
+                if not store.is_symlink() and store.samefile(generated):
+                    store.unlink()
+                raise
+
+
 def initialize(home, values):
     for name in ['data', 'data/packages', 'user/security', 'user/snapshots', 'framework', 'load', 'tmp', 'logs']:
         (home / name).mkdir(parents=True, exist_ok=True)
@@ -163,14 +242,13 @@ def initialize(home, values):
     # Any snapshot (including .bad) or explicit import counts as existing user data.
     if not any((home / 'user/snapshots').glob('snapshot_*')):
         text = (ROOT / 'src/main/resources/snapshot_0.xml').read_text()
-        replacements = {'@KURA_DEV_HOME@': escape(str(home)), '@KEYSTORE_PASSWORD@': secrets.token_urlsafe(24),
+        password = secrets.token_urlsafe(24)
+        replacements = {'@KURA_DEV_HOME@': escape(str(home)), '@KEYSTORE_PASSWORD@': password,
                         '@HTTP_PORT@': str(values['KURA_HTTP_PORT']), '@HTTPS_PORT@': str(values['KURA_HTTPS_PORT']),
                         '@CLIENT_AUTH_PORT@': str(values['KURA_CLIENT_AUTH_PORT'])}
         for key, value in replacements.items():
             text = text.replace(key, value)
-        # Restrictive permissions before writing the initial development keystore password.
-        with os.fdopen(os.open(seed, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as stream:
-            stream.write(text)
+        seed_https(home / 'user/security', seed, text, password)
 
 
 def import_data(profile, source, old_home=None, network_provider='none'):
@@ -270,9 +348,9 @@ def prepare(profile, network_provider='none'):
     directory = runtime_directory(network_provider)
     _, framework_properties = profile_spec(network_provider, ROOT)
     agent_options = bridge_options(network_provider)
+    saved = json.loads((directory / 'profile.json').read_text())
     if network_provider != 'none':
         # Never relabel a copied legacy runtime by adding only JVM flags.
-        saved = json.loads((directory / 'profile.json').read_text())
         if saved.get('networkProvider') != network_provider:
             raise ValueError('Assemble the selected network profile before prepare/run')
         configuration = (directory / 'configuration/config.ini').read_text().splitlines()
@@ -282,7 +360,7 @@ def prepare(profile, network_provider='none'):
     values = ports(home)
     check_ports(values)
     initialize(home, values)
-    apply_port_overrides(home, values)
+    apply_port_overrides(home, values, react=saved.get('ui') in ('react', 'dual'))
     configuration = directory / 'configuration'
     configuration.mkdir(exist_ok=True)
     template = (ROOT / 'src/main/resources/kura.properties').read_text()
@@ -311,12 +389,13 @@ def prepare(profile, network_provider='none'):
                                                     'dataHome': str(home), 'ports': values}, indent=2) + '\n')
 
 
-def assemble(profile, network_provider='none'):
+def assemble(profile, network_provider='none', ui=DEFAULT_UI):
     guard(profile, network_provider)
     directory = runtime_directory(network_provider)
     bridge_options(network_provider)  # Validate before replacing a runtime or initializing data.
     check_ports(ports(data_home(profile, network_provider)))
     spec, framework_properties = profile_spec(network_provider, ROOT)
+    spec['bundles'] = selected_bundles(spec['bundles'], ui)
     sources = {coordinate: ROOT / 'target/bundle-cache' / filename(coordinate) for coordinate in
                {x['coordinates'] for x in spec['bundles']} | {spec['framework'], spec['launcher']}}
     missing = [coordinate for coordinate, path in sources.items() if not path.is_file()]
@@ -340,7 +419,8 @@ def assemble(profile, network_provider='none'):
             suffix = f'@{bundle["startLevel"]}' + (':start' if bundle['start'] and 'Fragment-Host' not in headers else '')
             locations.append('reference:file:plugins/' + jar + suffix)
             inventory.append({**bundle, 'bundleVersion': headers['Bundle-Version'], 'sha256': digest(source),
-                              'source': 'maven:' + bundle['coordinates'], 'path': 'plugins/' + jar})
+                              'source': 'maven:' + bundle.get('sourceCoordinates', bundle['coordinates']),
+                              'path': 'plugins/' + jar})
         for role in ('launcher', 'framework'):
             source = sources[spec[role]]
             shutil.copy2(source, staging / (role + '.jar'))
@@ -358,7 +438,7 @@ def assemble(profile, network_provider='none'):
         (staging / 'configuration/config.ini').write_text('\n'.join(lines) + '\n')
         with (staging / 'configuration/config.ini').open('a') as stream:
             stream.write(''.join(f'{key}={value}\n' for key, value in framework_properties.items()))
-        (staging / 'profile.json').write_text(json.dumps({'schemaVersion': 1, 'networkProvider': network_provider}, indent=2) + '\n')
+        (staging / 'profile.json').write_text(json.dumps({'schemaVersion': 1, 'networkProvider': network_provider, 'ui': ui}, indent=2) + '\n')
         (staging / 'inventory.json').write_text(json.dumps(inventory, indent=2) + '\n')
         if directory.exists():
             shutil.rmtree(directory)
@@ -388,12 +468,17 @@ def main():
     parser.add_argument('command', choices=['assemble', 'prepare', 'run', 'guard', 'import-data'])
     parser.add_argument('--profile', default='auto')
     parser.add_argument('--network-provider', choices=PROVIDERS, default=os.environ.get('KURA_DEV_NETWORK_PROVIDER', 'none'))
+    parser.add_argument('--ui', choices=UI_MODES, default=os.environ.get('KURA_UI_MODE'))
     parser.add_argument('--debug-port', type=int)
     parser.add_argument('--source', help='Explicit old Kura data home, used only by import-data')
     parser.add_argument('--old-home', help='Previous absolute data-home prefix to relocate during import')
     args = parser.parse_args()
     try:
         profile = profile_name(args.profile)
+        if args.command in ('prepare', 'run') and args.ui:
+            saved = json.loads((runtime_directory(args.network_provider) / 'profile.json').read_text())
+            if saved.get('ui', 'web2') != args.ui:
+                raise ValueError('Assemble the selected UI profile before prepare/run')
         if args.command == 'import-data':
             if not args.source:
                 raise ValueError('import-data requires --source')
@@ -402,8 +487,10 @@ def main():
             run(profile, args.debug_port, args.network_provider)
         elif args.command == 'guard':
             guard(profile)  # Maven clean removes every output, so protect all variants.
+        elif args.command == 'assemble':
+            assemble(profile, args.network_provider, args.ui or DEFAULT_UI)
         else:
-            globals()[args.command](profile, args.network_provider)
+            prepare(profile, args.network_provider)
     except (ValueError, OSError, KeyError) as exc:
         print(f'Kura runtime: {exc}', file=sys.stderr)
         raise SystemExit(1) from exc

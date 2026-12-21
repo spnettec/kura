@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 import zipfile
 
 import runtime
@@ -23,17 +24,61 @@ class RuntimeSafetyTest(unittest.TestCase):
             self.assertNotIn('@KEYSTORE_PASSWORD@', text)
             self.assertIn('18443', text)
             self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+            store = home / 'user/security/httpskeystore.ks'
+            self.assertEqual(store.stat().st_mode & 0o777, 0o600)
+            identity = store.read_bytes()
+            password = ET.fromstring(text).findtext(
+                ".//{*}configuration[@pid='HttpsKeystore']/{*}properties/{*}property[@name='keystore.password']/{*}value")
+            keytool = Path(os.environ['JAVA_HOME']) / 'bin/keytool' if os.environ.get('JAVA_HOME') else 'keytool'
+            cert = subprocess.check_output([keytool, '-exportcert', '-alias', 'localhost', '-keystore', store,
+                                            '-storepass:env', 'KURA_DEV_STOREPASS'],
+                                           env={**os.environ, 'KURA_DEV_STOREPASS': password})
+            self.assertTrue(cert)
             snapshot.write_text('user modified snapshot')
             key = home / 'user/security/test.key'
             key.write_bytes(b'private user data')
             runtime.initialize(home, values)
             self.assertEqual(snapshot.read_text(), 'user modified snapshot')
             self.assertEqual(key.read_bytes(), b'private user data')
+            self.assertEqual(identity, store.read_bytes())
+
+    def test_no_orphaned_snapshot_or_replacement_on_identity_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            store = home / 'user/security/httpskeystore.ks'
+            with patch('runtime.subprocess.run') as keytool:
+                keytool.return_value.returncode = 1
+                with self.assertRaisesRegex(ValueError, 'keytool'):
+                    runtime.initialize(home, runtime.ports())
+            self.assertFalse(store.exists())
+            store.write_bytes(b'personal identity')
+            with self.assertRaisesRegex(ValueError, 'Existing HTTPS keystore'):
+                runtime.initialize(home, runtime.ports())
+            self.assertEqual(store.read_bytes(), b'personal identity')
+            self.assertFalse((home / 'user/snapshots/snapshot_0.xml').exists())
 
     def test_data_cannot_be_in_clean_output(self):
         with patch.dict(os.environ, {'KURA_DEV_HOME': str(runtime.ROOT / 'target/data')}):
             with self.assertRaisesRegex(ValueError, 'outside target'):
                 runtime.data_home('macos')
+
+    def test_concurrent_snapshot_wins_without_leaving_an_unpaired_certificate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            seed = home / 'user/snapshots/snapshot_0.xml'
+            store = home / 'user/security/httpskeystore.ks'
+            link = os.link
+
+            def publish(source, destination):
+                if destination == seed:
+                    seed.write_text('existing snapshot')
+                link(source, destination)
+
+            with patch.object(runtime.os, 'link', side_effect=publish):
+                with self.assertRaises(FileExistsError):
+                    runtime.initialize(home, runtime.ports())
+            self.assertEqual('existing snapshot', seed.read_text())
+            self.assertFalse(store.exists())
 
     def test_busy_port_fails_with_exact_port(self):
         with socket.socket() as listener:
@@ -67,6 +112,55 @@ class RuntimeDataTest(unittest.TestCase):
         self.environment.start()
         self.addCleanup(self.environment.stop)
         runtime.initialize(self.home, runtime.ports())
+
+    def rest_ports(self):
+        path, _ = runtime.snapshot(self.home)
+        return [int(v.text) for v in ET.parse(path).findall(
+            f".//{{*}}configuration[@pid='{runtime.REST_PID}']/{{*}}properties/"
+            "{*}property[@name='allowed.ports']/{*}value")]
+
+    def test_react_session_ports_follow_only_the_https_connectors(self):
+        self.assertEqual([8443, 8444], self.rest_ports())
+        with patch.dict(os.environ, {'KURA_HTTP_PORT': '18080', 'KURA_HTTPS_PORT': '18443',
+                                     'KURA_CLIENT_AUTH_PORT': '18444'}):
+            runtime.apply_port_overrides(self.home, runtime.ports(self.home), react=True)
+            self.assertEqual([18443, 18444], self.rest_ports())
+            runtime.apply_port_overrides(self.home, runtime.ports(self.home), react=True)
+        self.assertEqual('snapshot_1.xml', runtime.snapshot(self.home)[0].name)
+
+    def test_react_upgrades_missing_or_default_rest_ports_without_editing_prior_snapshots(self):
+        for case in ('missing-component', 'missing-property', 'appliance', 'restricted', 'empty'):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
+                home = Path(directory)
+                folder = home / 'user/snapshots'
+                folder.mkdir(parents=True)
+                path = folder / 'snapshot_42.xml'
+                _, doc = runtime.snapshot(self.home)
+                rest = next(c for c in doc.getElementsByTagName('*') if c.getAttribute('pid') == runtime.REST_PID)
+                allowed = next(p for p in rest.getElementsByTagName('*') if p.getAttribute('name') == 'allowed.ports')
+                if case == 'missing-component':
+                    rest.parentNode.removeChild(rest)
+                elif case == 'missing-property':
+                    allowed.parentNode.removeChild(allowed)
+                else:
+                    ports = list(allowed.getElementsByTagName('esf:value'))
+                    for i, entry in enumerate(ports):
+                        if case == 'empty':
+                            allowed.removeChild(entry)
+                        else:
+                            entry.firstChild.nodeValue = str(([443, 4443] if case == 'appliance' else [9443, 9444])[i])
+                original = doc.toxml(encoding='utf-8')
+                path.write_bytes(original)
+                runtime.apply_port_overrides(home, runtime.ports(home), react=True)
+                self.assertEqual(original, path.read_bytes())
+                latest, migrated = runtime.snapshot(home)
+                if case in ('restricted', 'empty'):
+                    self.assertEqual(path, latest)
+                else:
+                    self.assertEqual('snapshot_43.xml', latest.name)
+                    self.assertEqual(0o600, latest.stat().st_mode & 0o777)
+                    field = next(p for p in migrated.getElementsByTagName('*') if p.getAttribute('name') == 'allowed.ports')
+                    self.assertEqual(['8443', '8444'], [p.firstChild.nodeValue for p in field.getElementsByTagName('esf:value')])
 
     def test_existing_snapshot_ports_are_used_without_overwriting_data(self):
         seed = self.home / 'user/snapshots/snapshot_0.xml'

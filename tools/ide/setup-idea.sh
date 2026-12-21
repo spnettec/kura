@@ -45,7 +45,8 @@ execute() {
 }
 
 maven_args=(-f "$KURA_ROOT/pom.xml" -Pworkspace -pl :kura-workspace,:kura-dev-runtime
-  -am install -DskipTests -DskipITs -Dkura.dev.profile=macos)
+  -am install -DskipTests -DskipITs -Dkura.dev.profile=macos
+  -Dkura.dev.ui=react -Dkura.ui.reactOnly=true)
 if [[ -n "$M2_REPO" ]]; then
   maven_args+=("-Dmaven.repo.local=$M2_REPO")
 fi
@@ -190,6 +191,6 @@ info "== 完成。IDEA 中的使用步骤 =="
 info "1. 用 IDEA 打开各仓库根 pom（kura、kura-cloud、kura-camel、kura-networking），等待 Maven 导入；"
 info "   kura 项目需在 Maven 面板启用 workspace profile。"
 info "2. 项目 SDK 选 JDK 21；未用默认缓存时，Maven Local repository 指向 --m2 指定的目录。"
-info "3. Run/Debug 选择共享配置：JUnit 各端点/单测，Kura macOS（完整网关，调试 bundle 业务代码）。"
+info "3. Run/Debug 选择 Kura macOS 调试完整业务。启动后请访问 React 控制台，默认地址为 https://localhost:8443/console/ 。"
 info "4. 新增配置：按 Run/Debug Configurations 配好后勾选 Store as project file，"
 info "   即存入仓库 .run/ 目录，随 git 分享给所有人。详细说明见 kura/docs/testing/idea-test-setup.md。"

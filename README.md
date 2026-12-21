@@ -51,7 +51,7 @@ Additionally, we provide two channels for reporting any issue you find with the 
 Install
 -------
 
-This fork builds and runs with JDK 21. The management UI retains its Java 11 bytecode target for GWT compatibility.
+This fork builds and runs with JDK 21. The default local console uses React. The optional Web2 bundle retains its Java 11 bytecode target for GWT compatibility.
 
 ### Target Gateways Installers
 Eclipse Kura™ provides pre-built installers for common development boards. Check the following [link](https://www.eclipse.org/kura/downloads.php) to download the desired installers.
@@ -70,10 +70,15 @@ Use **Maven 3.10, JDK 21 and JUnit 5**. The default build uses Maven Bundle Plug
 `mvn --version`; setting only the IDEA project SDK does not set Maven's JDK.
 
 This fork is a multi-repository workspace. Keep the sibling repositories listed in
-`build-all.sh` beside `kura/`. Independently build the required PLC4X fork artifacts
-from source into the same Maven repository before building YOFC. Missing required
-siblings fail explicitly; they are not silently skipped. Docker is only required
-when image building is enabled.
+`build-all.sh` beside `kura/`. The base release requires the standard siblings.
+For the complete workspace, also provide `kura-yofc-runtime` and `yofc-iot` and
+build the required PLC4X artifacts into the same Maven repository. Missing required
+siblings fail explicitly. The default UI uses Python 3, `ar`, Node.js 24.15.0
+and npm with an adjacent `kura-management-console/frontend/react` checkout.
+To build offline from a verified frontend artifact, set `KURA_EMBEDDED_ZIP` to
+its absolute path and `KURA_EMBEDDED_SHA256` to its trusted SHA-256. This path
+requires neither Node.js nor the frontend checkout. Cross-building native Linux
+helpers may still require Docker even with image packaging disabled.
 
 ### Build the workspace
 
@@ -81,15 +86,33 @@ when image building is enabled.
 # Core and public build support only
 mvn clean install
 
+# Base gateway and React console without customer modules or the IDE runtime
+KURA_BUILD_SCOPE=base BUILD_DOCKER=0 ./build-all.sh
+
 # Complete workspace and packages, without Docker images
 BUILD_DOCKER=0 ./build-all.sh
+
+# Compatibility build for sites that need both React and Web2
+KURA_UI_MODE=dual BUILD_DOCKER=0 ./build-all.sh
 
 # Ordinary tests, actual Equinox tests and HTTP/MQTT endpoint tests
 RUN_TESTS=1 RUN_IT=1 BUILD_DOCKER=0 ./build-all.sh
 ```
 
-The script builds public support and wrappers, core, sibling bundles/packages,
-YOFC, core distribution and the development runtime in dependency order. Tests
+The default `react` build packages the local management service and React,
+skipping GWT. Use `dual` for sites that still use GWT RPC or customized Web2
+pages. The legacy `web2` mode builds the original UI alone with its local service.
+The variants share a Debian package name and output directory. Archive one
+variant before switching. See the [development runtime](kura-dev-runtime/README.md)
+for the equivalent IDE and Maven settings.
+
+The default `KURA_BUILD_SCOPE=workspace` builds public support and wrappers, core,
+sibling packages, customer applications, core distribution and the full IDEA
+runtime in dependency order. The `base` scope skips the customer runtime, its
+applications and the IDE assembly. Base Docker builds pass `-Ddist.dp.skip=true`
+for both architectures. The local console discovers available service factories
+from the installed OSGi bundles. Sites can install compatible applications later
+through the deployment service. Tests
 are skipped by default. With Docker enabled (the script default), the final stage
 builds matching ARM64 and AMD64 deb/image combinations in `kura-docker`.
 

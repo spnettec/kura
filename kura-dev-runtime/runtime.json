@@ -453,7 +453,8 @@
       "startLevel": 3,
       "start": true,
       "coordinates": "org.apache.aries.spifly:org.apache.aries.spifly.dynamic.bundle:1.3.7",
-      "symbolicName": "org.apache.aries.spifly.dynamic.bundle"
+      "symbolicName": "org.apache.aries.spifly.dynamic.bundle",
+      "sourceCoordinates": "org.eclipse.kura:org.apache.aries.spifly.dynamic.bundle:1.3.7-yofc-SNAPSHOT"
     },
     {
       "startLevel": 5,
@@ -483,7 +484,8 @@
       "startLevel": 5,
       "start": true,
       "coordinates": "org.apache.commons:commons-csv:1.14.0",
-      "symbolicName": "org.apache.commons.commons-csv"
+      "symbolicName": "org.apache.commons.commons-csv",
+      "ui": "web2"
     },
     {
       "startLevel": 5,
@@ -723,7 +725,8 @@
       "startLevel": 5,
       "start": true,
       "coordinates": "org.eclipse.platform:org.eclipse.equinox.cm:1.6.400",
-      "symbolicName": "org.eclipse.equinox.cm"
+      "symbolicName": "org.eclipse.equinox.cm",
+      "sourceCoordinates": "org.eclipse.kura:org.eclipse.equinox.cm:1.6.400-yofc-SNAPSHOT"
     },
     {
       "startLevel": 2,
@@ -1335,9 +1338,25 @@
     {
       "startLevel": 5,
       "start": true,
+      "coordinates": "org.eclipse.kura:org.eclipse.kura.management.local:3.0.0-SNAPSHOT",
+      "module": "kura-management-ui/bundles/org.eclipse.kura.management.local",
+      "symbolicName": "org.eclipse.kura.management.local"
+    },
+    {
+      "startLevel": 5,
+      "start": true,
+      "coordinates": "org.eclipse.kura:org.eclipse.kura.web.react:3.0.0-SNAPSHOT",
+      "module": "kura-management-ui/bundles/org.eclipse.kura.web.react",
+      "symbolicName": "org.eclipse.kura.web.react",
+      "ui": "react"
+    },
+    {
+      "startLevel": 5,
+      "start": true,
       "coordinates": "org.eclipse.kura:org.eclipse.kura.web2:3.0.0-SNAPSHOT",
       "module": "kura-management-ui/bundles/org.eclipse.kura.web2",
-      "symbolicName": "org.eclipse.kura.web2"
+      "symbolicName": "org.eclipse.kura.web2",
+      "ui": "web2"
     },
     {
       "startLevel": 5,

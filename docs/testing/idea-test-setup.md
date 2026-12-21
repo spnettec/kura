@@ -69,11 +69,17 @@ Settings → Build, Execution, Deployment → Build Tools → Maven → Local re
 | kura-camel | Camel DSL 单测（XML / Java / YAML 三 DSL 的 ForkDslRoutesProviderTest） |
 | kura-networking | 网络枚举 JUnit |
 
-`Kura macOS` 是完整网关启动配置：Before launch 会自动执行
-`-Pworkspace -pl :kura-workspace,:kura-dev-runtime -am install -DskipTests -DskipITs -Dkura.dev.profile=macos`
+`Kura macOS` 保留完整的 YOFC 运行库和业务 Bundle。Before launch 会自动执行
+`-Pworkspace -pl :kura-workspace,:kura-dev-runtime -am install -DskipTests -DskipITs -Dkura.dev.profile=macos -Dkura.dev.ui=react -Dkura.ui.reactOnly=true`
 组装 `kura-dev-runtime/target/runtime`，然后以 `launcher.jar` + `@jvm.args`
 启动 Equinox。在 bundle 激活和业务方法上直接设断点即可调试。
 组装失败会阻止启动（最常见原因是缺 plc4x 产物）。
+
+用 JDK 21 启动 Debug 后访问 [React 控制台](https://localhost:8443/console/)。
+首次使用空开发目录时会生成本机自签名证书，先核对证书再登录。自定义端口见
+`kura-dev-runtime/target/runtime/launch.json`。旧数据目录、REST 端口迁移及
+兼容版入口见[运行集说明](../../kura-dev-runtime/README.md)。
+独立基础发行的 `KURA_BUILD_SCOPE=base` 会跳过开发运行集。IDEA 调试继续使用完整工作空间。
 
 ## 5. 数据目录与 jvm.args / kura.properties 的生成机制
 
