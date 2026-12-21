@@ -75,95 +75,89 @@ public class XmlJavaComponentConfigurationsMapper implements XmlJavaDataMapper {
 
     private Document marshallDoc = null;
 
+    // Keep the DOM entry point for offline tools. On the gateway only one component's
+    // adapted properties need to be live at once, even for multi-MiB snapshots.
+    XmlComponentConfigurations readSnapshot(java.io.InputStream input) throws Exception {
+        var factory = javax.xml.stream.XMLInputFactory.newDefaultFactory();
+        factory.setProperty(javax.xml.stream.XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty(javax.xml.stream.XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        factory.setProperty(javax.xml.XMLConstants.ACCESS_EXTERNAL_DTD, "");
+        XMLStreamReader r = factory.createXMLStreamReader(input);
+        try {
+            while (r.next() != XMLStreamConstants.START_ELEMENT) {
+                if (r.getEventType() == XMLStreamConstants.DTD) {
+                    throw new XMLStreamException("Snapshot DTD is not allowed");
+                }
+            }
+            var result = new XmlComponentConfigurations();
+            result.setPasswordEncoding(attribute(r, "passwordEncoding"));
+            List<ComponentConfiguration> components = new ArrayList<>();
+            while (child(r, CONFIGURATIONS_CONFIGURATION)) {
+                components.add(readConfiguration(r, result.hasLogicalPasswords()));
+            }
+            // Require end of input, including after the closing root tag.
+            while (r.hasNext()) { r.next(); }
+            result.setConfigurations(components);
+            return result;
+        } finally {
+            r.close();
+        }
+    }
+
+    // Enter the next matching direct child, skipping entire unrelated subtrees.
+    private static boolean child(XMLStreamReader r, String name) throws XMLStreamException {
+        int depth = 0;
+        while (r.hasNext()) {
+            int event = r.next();
+            if (event == XMLStreamConstants.START_ELEMENT) {
+                if (depth++ == 0 && name.equals(r.getLocalName())
+                        && (ESF_NAMESPACE_URI.equals(r.getNamespaceURI())
+                                || r.getNamespaceURI() == null && !CONFIGURATIONS_CONFIGURATION.equals(name))) {
+                    return true;
+                }
+            } else if (event == XMLStreamConstants.END_ELEMENT && depth-- == 0) {
+                return false;
+            }
+        }
+        throw new XMLStreamException("Incomplete snapshot");
+    }
+
+    private static String attribute(XMLStreamReader r, String name) {
+        String value = r.getAttributeValue("", name);
+        return value == null ? "" : value;
+    }
+
     public ComponentConfiguration paraConfiguration(XMLStreamReader r) throws Exception {
-        String pid = r.getAttributeValue("", CONFIGURATION_PID);
-        while (r.hasNext()) {
-            int event = r.getEventType();
-            switch (event) {
-            case XMLStreamConstants.START_ELEMENT:
-                if (r.getLocalName().equals(PROPERTIES)) {
-                    XmlConfigPropertiesAdapter xmlPropAdapter = new XmlConfigPropertiesAdapter(this.cryptoService);
-                    XmlConfigPropertiesAdapted xmlPropertiesAdapted = paraProperties(r);
-                    Map<String, Object> propertiesMap = xmlPropAdapter.unmarshal(xmlPropertiesAdapted);
-                    return new ComponentConfigurationImpl(pid, null, propertiesMap);
-                }
-            default:
-            }
-            r.next();
-        }
-        return null;
+        return readConfiguration(r, false);
     }
 
-    private String[] paraValues(XMLStreamReader r) throws XMLStreamException {
-        r.next();
-        List<String> valueList = new ArrayList<>();
-        String value = null;
-        while (r.hasNext()) {
-            int event = r.getEventType();
-            switch (event) {
-            case XMLStreamConstants.START_ELEMENT:
-                if (r.getLocalName().equals(CONFIGURATIONS_CONFIGURATION_PROPERTY_VALUE)) {
-                    value = r.getElementText();
-                    valueList.add(value);
+    private ComponentConfiguration readConfiguration(XMLStreamReader r, boolean logical) throws Exception {
+        String pid = attribute(r, CONFIGURATION_PID);
+        var properties = new XmlConfigPropertiesAdapted();
+        while (child(r, PROPERTIES)) {
+            List<XmlConfigPropertyAdapted> adapted = new ArrayList<>();
+            while (child(r, CONFIGURATIONS_CONFIGURATION_PROPERTY)) {
+                String name = attribute(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_NAME);
+                ConfigPropertyType type = getType(attribute(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_TYPE));
+                boolean array = Boolean.parseBoolean(attribute(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_ARRAY));
+                boolean encrypted = Boolean.parseBoolean(attribute(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_ENCRYPTED));
+                String container = attribute(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_CONTAINER);
+                List<String> values = new ArrayList<>();
+                while (child(r, CONFIGURATIONS_CONFIGURATION_PROPERTY_VALUE)) {
+                    values.add(r.getElementText());
                 }
-                break;
-
-            case XMLStreamConstants.END_ELEMENT:
-                if (r.getLocalName().equals(CONFIGURATIONS_CONFIGURATION_PROPERTY)) {
-                    return valueList.toArray(new String[0]);
-                }
-                break;
-
-            default:
+                var value = new XmlConfigPropertyAdapted(name, type, values.toArray(String[]::new));
+                value.setArray(array);
+                value.setEncrypted(encrypted);
+                readContainer(value, container);
+                adapted.add(value);
             }
-            r.next();
+            properties.setProperties(adapted.toArray(XmlConfigPropertyAdapted[]::new));
         }
-        return new String[0];
-    }
-
-    private XmlConfigPropertiesAdapted paraProperties(XMLStreamReader r) throws XMLStreamException {
-        r.next();
-        List<XmlConfigPropertyAdapted> proAdas = new ArrayList<>();
-        while (r.hasNext()) {
-            int event = r.getEventType();
-            switch (event) {
-            case XMLStreamConstants.START_ELEMENT:
-                if (r.getLocalName().equals(CONFIGURATIONS_CONFIGURATION_PROPERTY)) {
-                    String name = r.getAttributeValue("", CONFIGURATIONS_CONFIGURATION_PROPERTY_NAME);
-                    String type = r.getAttributeValue("", CONFIGURATIONS_CONFIGURATION_PROPERTY_TYPE);
-                    if (type == null) {
-                        type = "String";
-                    }
-                    String array = r.getAttributeValue("", CONFIGURATIONS_CONFIGURATION_PROPERTY_ARRAY);
-                    if (array == null) {
-                        array = "false";
-                    }
-                    String encrypted = r.getAttributeValue("", CONFIGURATIONS_CONFIGURATION_PROPERTY_ENCRYPTED);
-                    if (encrypted == null) {
-                        encrypted = "false";
-                    }
-                    ConfigPropertyType cct = getType(type);
-                      String container = r.getAttributeValue("", CONFIGURATIONS_CONFIGURATION_PROPERTY_CONTAINER);
-                    String[] values = paraValues(r);
-                    XmlConfigPropertyAdapted xmlProperty = new XmlConfigPropertyAdapted(name, cct, values);
-                    xmlProperty.setArray(Boolean.parseBoolean(array));
-                      readContainer(xmlProperty, container);
-                    xmlProperty.setEncrypted(Boolean.parseBoolean(encrypted));
-                    proAdas.add(xmlProperty);
-                }
-                break;
-            case XMLStreamConstants.END_ELEMENT:
-                if (r.getLocalName().equals(PROPERTIES)) {
-                    XmlConfigPropertiesAdapted xmlPropertiesAdapted = new XmlConfigPropertiesAdapted();
-                    xmlPropertiesAdapted.setProperties(proAdas.toArray(new XmlConfigPropertyAdapted[0]));
-                    return xmlPropertiesAdapted;
-                }
-                break;
-            default:
-            }
-            r.next();
-        }
-        return new XmlConfigPropertiesAdapted();
+        var adapter = new XmlConfigPropertiesAdapter(this.cryptoService, logical);
+        var result = new ComponentConfigurationImpl(pid, null, adapter.unmarshal(properties));
+        result.setLogicalPasswords(logical);
+        return result;
     }
 
     @Override
@@ -191,16 +185,21 @@ public class XmlJavaComponentConfigurationsMapper implements XmlJavaDataMapper {
     }
 
     public void marshal(OutputStream outputStream, Object object) throws Exception {
+        writeSnapshot(outputStream, (XmlComponentConfigurations) object, true);
+    }
+
+    void writeSnapshot(OutputStream outputStream, XmlComponentConfigurations xmlCompConfig, boolean indent)
+            throws Exception {
         XMLOutputFactory factory = XMLOutputFactory.newFactory();
-        XMLStreamWriter xml = new IndentingXMLStreamWriter(
-                factory.createXMLStreamWriter(new OutputStreamWriter(outputStream, StandardCharsets.UTF_8)));
+        XMLStreamWriter writer = factory.createXMLStreamWriter(new java.io.BufferedWriter(
+                new OutputStreamWriter(outputStream, StandardCharsets.UTF_8), 65536));
+        XMLStreamWriter xml = indent ? new IndentingXMLStreamWriter(writer) : writer;
         xml.writeStartDocument("UTF-8", "1.0");
         xml.writeStartElement("esf", "configurations", "");
         xml.setPrefix("esf", ESF_NAMESPACE_URI);
         xml.writeNamespace("esf", ESF_NAMESPACE_URI);
         xml.setPrefix("ocd", "http://www.osgi.org/xmlns/metatype/v1.2.0");
         xml.writeNamespace("ocd", "http://www.osgi.org/xmlns/metatype/v1.2.0");
-        XmlComponentConfigurations xmlCompConfig = (XmlComponentConfigurations) object;
         if (xmlCompConfig.getPasswordEncoding() != null) {
             xml.writeAttribute("passwordEncoding", xmlCompConfig.getPasswordEncoding());
         }
@@ -260,56 +259,101 @@ public class XmlJavaComponentConfigurationsMapper implements XmlJavaDataMapper {
             if (configProperty != null) {
                 xml.writeStartElement("esf", "properties", "");
                 XmlConfigPropertiesAdapter xmlPropAdapter = new XmlConfigPropertiesAdapter(this.cryptoService);
-                XmlConfigPropertiesAdapted configPropAdapted = xmlPropAdapter.marshal(configProperty);
-
-                XmlConfigPropertyAdapted[] propArray = configPropAdapted.getProperties();
-                for (XmlConfigPropertyAdapted propertyObj : propArray) {
-                    String name = propertyObj.getName();
-                    Boolean array = propertyObj.getArray();
-                    Boolean encrypted = propertyObj.isEncrypted();
-                    ConfigPropertyType cpt = propertyObj.getType();
-                    String[] values = propertyObj.getValues();
-                    boolean hasValue = values != null && values.length > 0;
-                    if (hasValue) {
+                for (var property : configProperty.entrySet()) {
+                    Object value = property.getValue();
+                    // Common immutable channel attributes can go straight to StAX. Keep the
+                    // adapter responsible for all password, container and legacy encodings.
+                    ConfigPropertyType scalar = scalarType(value);
+                    if (scalar != null) {
                         xml.writeStartElement("esf", "property", "");
-                    } else {
-                        xml.writeEmptyElement("esf", "property", "");
-                    }
-                    if (array) {
-                        xml.writeAttribute("array", array.toString());
-                    }
-                    if (propertyObj.getContainer() != null) {
-                        xml.writeAttribute(CONFIGURATIONS_CONFIGURATION_PROPERTY_CONTAINER, propertyObj.getContainer().name());
-                    }
-                    if (encrypted) {
-                        xml.writeAttribute("encrypted", encrypted.toString());
-                    }
-                    xml.writeAttribute("name", name);
-                    xml.writeAttribute("type", getStringValue(cpt));
-                    if (hasValue) {
-                        for (String value : values) {
-                            xml.writeStartElement("esf", "value", "");
-                            if (value.indexOf('<') >= 0 || value.indexOf('>') >= 0 || value.indexOf('&') >= 0) {
-                                xml.writeCData(value);
-                            } else {
-                                xml.writeCharacters(value);
-                            }
-                            xml.writeEndElement();
-                        }
-                    }
-                    if (hasValue) {
+                        xml.writeAttribute("name", property.getKey());
+                        xml.writeAttribute("type", getStringValue(scalar));
+                        xml.writeStartElement("esf", "value", "");
+                        writeValue(xml, value.toString());
                         xml.writeEndElement();
+                        xml.writeEndElement();
+                    } else {
+                        var single = java.util.Collections.singletonMap(property.getKey(), value);
+                        for (var adapted : xmlPropAdapter.marshal(single).getProperties()) {
+                            writeAdapted(xml, adapted);
+                        }
                     }
                 }
                 xml.writeEndElement();
             }
             xml.writeEndElement();
-            xml.flush();
-            outputStream.flush();
         }
         xml.writeEndElement();
         xml.writeEndDocument();
         xml.flush();
+    }
+
+    private static ConfigPropertyType scalarType(Object value) {
+        if (value instanceof String) { return ConfigPropertyType.STRING_TYPE; }
+        if (value instanceof Integer) { return ConfigPropertyType.INTEGER_TYPE; }
+        if (value instanceof Boolean) { return ConfigPropertyType.BOOLEAN_TYPE; }
+        if (value instanceof Long) { return ConfigPropertyType.LONG_TYPE; }
+        if (value instanceof Double) { return ConfigPropertyType.DOUBLE_TYPE; }
+        if (value instanceof Float) { return ConfigPropertyType.FLOAT_TYPE; }
+        if (value instanceof Byte) { return ConfigPropertyType.BYTE_TYPE; }
+        if (value instanceof Short) { return ConfigPropertyType.SHORT_TYPE; }
+        if (value instanceof Character) { return ConfigPropertyType.CHAR_TYPE; }
+        return null;
+    }
+
+    private void writeAdapted(XMLStreamWriter xml, XmlConfigPropertyAdapted propertyObj) throws XMLStreamException {
+        String name = propertyObj.getName();
+        Boolean array = propertyObj.getArray();
+        Boolean encrypted = propertyObj.isEncrypted();
+        ConfigPropertyType cpt = propertyObj.getType();
+        String[] values = propertyObj.getValues();
+        boolean hasValue = values != null && values.length > 0;
+        if (hasValue) {
+            xml.writeStartElement("esf", "property", "");
+        } else {
+            xml.writeEmptyElement("esf", "property", "");
+        }
+        if (array) {
+            xml.writeAttribute("array", array.toString());
+        }
+        if (propertyObj.getContainer() != null) {
+            xml.writeAttribute(CONFIGURATIONS_CONFIGURATION_PROPERTY_CONTAINER, propertyObj.getContainer().name());
+        }
+        if (encrypted) {
+            xml.writeAttribute("encrypted", encrypted.toString());
+        }
+        xml.writeAttribute("name", name);
+        xml.writeAttribute("type", getStringValue(cpt));
+        if (hasValue) {
+            for (String value : values) {
+                xml.writeStartElement("esf", "value", "");
+                writeValue(xml, value);
+                xml.writeEndElement();
+            }
+        }
+        if (hasValue) {
+            xml.writeEndElement();
+        }
+    }
+
+    private static void writeValue(XMLStreamWriter xml, String value) throws XMLStreamException {
+        // Raw CR is normalized to LF by XML readers. Character references preserve it.
+        if (value.indexOf('\r') >= 0) {
+            int start = 0;
+            for (int i = 0; i < value.length(); i++) {
+                if (value.charAt(i) == '\r') {
+                    xml.writeCharacters(value.substring(start, i));
+                    xml.writeEntityRef("#13");
+                    start = i + 1;
+                }
+            }
+            xml.writeCharacters(value.substring(start));
+        } else if (!value.contains("]]>") && (value.indexOf('<') >= 0 || value.indexOf('>') >= 0
+                || value.indexOf('&') >= 0)) {
+            xml.writeCData(value);
+        } else {
+            xml.writeCharacters(value);
+        }
     }
 
     private void marshallAD(AD ocdAD, XMLStreamWriter xml) throws XMLStreamException {

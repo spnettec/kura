@@ -70,7 +70,15 @@ public class XmlMarshallUnmarshallImpl implements Marshaller, Unmarshaller {
     @Override
     public void marshal(OutputStream out, Object object) throws KuraException {
         try {
-            marshal(object, new StreamResult(new OutputStreamWriter(out, StandardCharsets.UTF_8)));
+            // Internal checkpoints have no OCD metadata. Leave documents carrying
+            // definitions and the public String export on their existing DOM path.
+            if (object instanceof XmlComponentConfigurations xml && xml.hasLogicalPasswords()
+                    && xml.getConfigurations() != null
+                    && xml.getConfigurations().stream().allMatch(c -> c.getDefinition() == null)) {
+                new XmlJavaComponentConfigurationsMapper().writeSnapshot(out, xml, false);
+            } else {
+                marshal(object, new StreamResult(new OutputStreamWriter(out, StandardCharsets.UTF_8)));
+            }
         } catch (Exception e) {
             throw new KuraException(KuraErrorCode.ENCODE_ERROR, VALUE_CONSTANT);
         }
@@ -197,10 +205,9 @@ public class XmlMarshallUnmarshallImpl implements Marshaller, Unmarshaller {
             DOMSource source = new DOMSource(doc);
 
             transformer.transform(source, streamResult);
-        } catch (ParserConfigurationException pce) {
-            logger.warn("Parser Exception", pce);
-        } catch (TransformerException tfe) {
-            logger.warn("Transformer Exception", tfe);
+        } catch (ParserConfigurationException | TransformerException failure) {
+            // A short write must never become a successful export or checkpoint.
+            throw new KuraException(KuraErrorCode.ENCODE_ERROR, VALUE_CONSTANT, failure);
         }
     }
 
@@ -218,12 +225,19 @@ public class XmlMarshallUnmarshallImpl implements Marshaller, Unmarshaller {
     }
 
     private <T> T doUnmarshal(InputStream inputStream, Class<T> clazz) throws KuraException {
+        if (clazz.equals(XmlComponentConfigurations.class)) {
+            try {
+                return clazz.cast(new XmlJavaComponentConfigurationsMapper().readSnapshot(inputStream));
+            } catch (Exception e) {
+                throw new KuraException(KuraErrorCode.DECODER_ERROR, VALUE_CONSTANT, e);
+            }
+        }
         DocumentBuilderFactory factory = null;
         DocumentBuilder parser = null;
 
         try {
             factory = DocumentBuilderFactory.newInstance();
-            factory.setNamespaceAware(clazz.equals(XmlComponentConfigurations.class));
+            factory.setNamespaceAware(false);
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
@@ -248,14 +262,7 @@ public class XmlMarshallUnmarshallImpl implements Marshaller, Unmarshaller {
         }
 
         // identify the correct parser that has to execute
-        if (clazz.equals(XmlComponentConfigurations.class)) {
-            try {
-                // Snapshot parser
-                return new XmlJavaComponentConfigurationsMapper().unmarshal(doc);
-            } catch (Exception e) {
-                throw new KuraException(KuraErrorCode.DECODER_ERROR, VALUE_CONSTANT, e);
-            }
-        } else if (clazz.equals(MetaData.class) || clazz.equals(Tmetadata.class)) {
+        if (clazz.equals(MetaData.class) || clazz.equals(Tmetadata.class)) {
             // MetaData parser
             return new XmlJavaMetadataMapper().unmarshal(doc);
         } else {
