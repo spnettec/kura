@@ -922,38 +922,28 @@ public class ConfigurationServiceJunitTest {
     }
 
     @Test
-    public void testUpdateConfigurationsListOfComponentConfigurationBoolean()
-            throws KuraException, NoSuchFieldException {
-        // test that password encryption is attempted (but decrypt doesn't fail, which is OK) and some other calls are
-        // made - stop with usage of allActivatedPids in getComponentConfigurationsInternal
+    public void testUpdateConfigurationsListOfComponentConfigurationBoolean() throws KuraException {
+        ConfigurationServiceImpl cs = new TestConfigurationService() {
+            @Override
+            String getSnapshotsDirectory() {
+                return ConfigurationServiceJunitTest.this.temporaryDirectory.toString();
+            }
+        };
+        CryptoService crypto = streamCryptoService();
+        cs.setCryptoService(crypto);
+        Password password = new Password("pass");
+        when(crypto.decryptAes(password.getPassword())).thenReturn("dec".toCharArray());
+        var update = new ComponentConfigurationImpl("password-test", null, Map.of("pass", password));
 
-        boolean takeSnapshot = false;
-        final List<ComponentConfiguration> configs = new ArrayList<>();
-        configs.add(null);
-        ComponentConfigurationImpl cfg = new ComponentConfigurationImpl();
-        Map<String, Object> props = new HashMap<>();
-        cfg.setProperties(props);
-        props.put("pass", new Password("pass"));
-        configs.add(cfg);
-
-        ConfigurationServiceImpl cs = new TestConfigurationService();
-
-        CryptoService cryptoServiceMock = streamCryptoService();
-        cs.setCryptoService(cryptoServiceMock);
-
-        when(cryptoServiceMock.decryptAes((char[]) any())).thenReturn("dec".toCharArray());
-
-        // make updateConfigurationsInternal fail with NPE
-        TestUtil.setFieldValue(cs, "allActivatedPids", null);
-
-        try {
-            cs.updateConfigurations(configs, takeSnapshot);
-            fail("Exception expected");
-        } catch (NullPointerException e) {
-            // OK
-        }
-
-        verify(cryptoServiceMock, times(1)).decryptAes((char[]) any());
+        // Refused PIDs never reach the password handler. The same request is admitted once the PID is live.
+        KuraException refused = assertThrows(KuraException.class, () -> cs.updateConfigurations(List.of(update), false));
+        assertEquals(KuraErrorCode.NOT_FOUND, refused.getCode());
+        Mockito.verifyNoInteractions(crypto);
+        cs.registerComponentConfiguration(update.getPid(), "password-test-service", null);
+        cs.updateConfigurations(List.of(update), false);
+        verify(crypto).decryptAes(password.getPassword());
+        verify(crypto, Mockito.never()).encryptAes(ArgumentMatchers.any(char[].class));
+        assertTrue(cs.getSnapshots().isEmpty());
     }
 
     @Test
@@ -1296,6 +1286,13 @@ public class ConfigurationServiceJunitTest {
         assertEquals(1, cfg1.getConfigurationProperties().size(), "configuration properties map is not empty");
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<ComponentConfiguration> loadLatestSnapshot(ConfigurationServiceImpl service) throws Throwable {
+        // With the Set overload, matching only the method name depends on reflection order.
+        return (List<ComponentConfiguration>) TestUtil.invokePrivate(service, "loadLatestSnapshotConfigurations",
+                new Class<?>[0], new Object[0]);
+    }
+
     @Test
     public void testLoadLatestSnapshotConfigurationsNullSnapshots() throws Throwable {
         // test null snapshot pids list
@@ -1310,8 +1307,7 @@ public class ConfigurationServiceJunitTest {
             }
         };
 
-        List<ComponentConfigurationImpl> result = (List<ComponentConfigurationImpl>) TestUtil.invokePrivate(cs,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> result = loadLatestSnapshot(cs);
 
         assertTrue(result.isEmpty(), "empty result");
     }
@@ -1330,8 +1326,7 @@ public class ConfigurationServiceJunitTest {
             }
         };
 
-        List<ComponentConfigurationImpl> result = (List<ComponentConfigurationImpl>) TestUtil.invokePrivate(cs,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> result = loadLatestSnapshot(cs);
 
         assertTrue(result.isEmpty(), "empty result");
     }
@@ -1364,8 +1359,7 @@ public class ConfigurationServiceJunitTest {
             }
         };
 
-        List<ComponentConfigurationImpl> result = (List<ComponentConfigurationImpl>) TestUtil.invokePrivate(cs,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> result = loadLatestSnapshot(cs);
 
         assertNull(result, "null result");
 
@@ -1405,8 +1399,7 @@ public class ConfigurationServiceJunitTest {
             }
         };
 
-        List<ComponentConfigurationImpl> result = (List<ComponentConfigurationImpl>) TestUtil.invokePrivate(cs,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> result = loadLatestSnapshot(cs);
 
         assertNotNull(result, "xml config not null");
 
@@ -1426,8 +1419,7 @@ public class ConfigurationServiceJunitTest {
         when(system.getProperties()).thenReturn(properties);
         when(system.getKuraSnapshotsDirectory()).thenReturn(snapshots.toString());
         service.setSystemService(system);
-        List<ComponentConfiguration> result = (List<ComponentConfiguration>) TestUtil.invokePrivate(service,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> result = loadLatestSnapshot(service);
         assertEquals(1, result.size());
         assertEquals("123", result.get(0).getPid());
         assertEquals("pass", result.get(0).getConfigurationProperties().get("pass"));
@@ -1463,7 +1455,7 @@ public class ConfigurationServiceJunitTest {
             }
         };
         configureSnapshotConversion(interrupted);
-        assertThrows(KuraException.class, () -> TestUtil.invokePrivate(interrupted, "loadLatestSnapshotConfigurations"));
+        assertThrows(KuraException.class, () -> loadLatestSnapshot(interrupted));
         byte[] published = Files.readAllBytes(older);
         assertEquals(plain, Files.readString(newest));
         assertTrue(interrupted.testEncryptedSnapshotFileContent(1));
@@ -1471,8 +1463,7 @@ public class ConfigurationServiceJunitTest {
 
         var resumed = new TestConfigurationService();
         configureSnapshotConversion(resumed);
-        List<ComponentConfiguration> loaded = (List<ComponentConfiguration>) TestUtil.invokePrivate(resumed,
-                "loadLatestSnapshotConfigurations");
+        List<ComponentConfiguration> loaded = loadLatestSnapshot(resumed);
         assertEquals("new", loaded.get(0).getConfigurationProperties().get("value"));
         assertArrayEquals(published, Files.readAllBytes(older));
         assertEquals(modified, Files.getLastModifiedTime(older));
@@ -1489,7 +1480,7 @@ public class ConfigurationServiceJunitTest {
         Files.writeString(newest, valid);
         var service = new TestConfigurationService();
         configureSnapshotConversion(service);
-        assertThrows(KuraException.class, () -> TestUtil.invokePrivate(service, "loadLatestSnapshotConfigurations"));
+        assertThrows(KuraException.class, () -> loadLatestSnapshot(service));
         assertEquals("<broken", Files.readString(older));
         assertEquals(valid, Files.readString(newest));
         assertFalse(Files.exists(newest.resolveSibling("snapshot_2.xml.bad")));
@@ -1508,13 +1499,13 @@ public class ConfigurationServiceJunitTest {
             ciphertext.write(prepareSnapshotXML().getBytes(StandardCharsets.UTF_8));
         }
         byte[] original = Files.readAllBytes(newest);
-        assertThrows(KuraException.class, () -> TestUtil.invokePrivate(service, "loadLatestSnapshotConfigurations"));
+        assertThrows(KuraException.class, () -> loadLatestSnapshot(service));
         assertArrayEquals(original, Files.readAllBytes(newest));
         assertFalse(Files.exists(bad));
 
         Files.writeString(bad, "previously quarantined");
         Files.writeString(newest, "<broken");
-        assertThrows(KuraException.class, () -> TestUtil.invokePrivate(service, "loadLatestSnapshotConfigurations"));
+        assertThrows(KuraException.class, () -> loadLatestSnapshot(service));
         assertEquals("previously quarantined", Files.readString(bad));
         assertEquals("<broken", Files.readString(newest));
     }
@@ -1624,6 +1615,22 @@ public class ConfigurationServiceJunitTest {
 
         f1.delete();
         d1.delete();
+    }
+
+    private void assertLogicalSnapshot(File file) throws IOException, KuraException {
+        // Check the compact on-disk XML through the real reader and the public export against the legacy fixture.
+        var xml = new XmlMarshallUnmarshallImpl();
+        try (InputStream actual = Files.newInputStream(file.toPath());
+                InputStream expected = getClass().getResourceAsStream("/expected_logical_snapshot.xml")) {
+            XmlComponentConfigurations snapshot = xml.unmarshal(actual, XmlComponentConfigurations.class);
+            assertTrue(snapshot.hasLogicalPasswords());
+            assertEquals(1, snapshot.getConfigurations().size());
+            ComponentConfiguration component = snapshot.getConfigurations().get(0);
+            assertEquals("123", component.getPid());
+            assertEquals(Map.of("pass", "pass"), component.getConfigurationProperties());
+            assertEquals(IOUtils.toString(expected, StandardCharsets.UTF_8).replace("\r\n", "\n"),
+                    xml.marshal(snapshot).replace("\r\n", "\n"));
+        }
     }
 
     private String prepareSnapshotXml(final XmlComponentConfigurations configs) throws KuraException {
@@ -2103,12 +2110,7 @@ public class ConfigurationServiceJunitTest {
         File f1 = new File(d1, "snapshot_" + sid + ".xml");
         assertTrue(f1.exists(), "snapshot file created");
 
-        String expectedXml = IOUtils.toString(
-                ConfigurationServiceJunitTest.class.getResourceAsStream("/expected_logical_snapshot.xml"),
-                StandardCharsets.UTF_8.name());
-        String actualXml = FileUtils.readFileToString(f1, StandardCharsets.UTF_8);
-
-        assertEquals(expectedXml.replace("\r\n", "\n"), actualXml.replace("\r\n", "\n"));
+        assertLogicalSnapshot(f1);
 
         f1.delete();
         d1.delete();
@@ -2184,12 +2186,7 @@ public class ConfigurationServiceJunitTest {
         File f1 = new File(d1, "snapshot_" + sid + ".xml");
         assertTrue(f1.exists(), "snapshot file created");
 
-        String expectedXml = IOUtils.toString(
-                ConfigurationServiceJunitTest.class.getResourceAsStream("/expected_logical_snapshot.xml"),
-                StandardCharsets.UTF_8.name());
-        String actualXml = FileUtils.readFileToString(f1, StandardCharsets.UTF_8);
-
-        assertEquals(expectedXml.replace("\r\n", "\n"), actualXml.replace("\r\n", "\n"));
+        assertLogicalSnapshot(f1);
 
         f1.delete();
         d1.delete();
@@ -2263,12 +2260,7 @@ public class ConfigurationServiceJunitTest {
         File f1 = new File(d1, "snapshot_" + sid + ".xml");
         assertTrue(f1.exists(), "Expected snapshot file to be created");
 
-        String expectedXml = IOUtils.toString(
-                ConfigurationServiceJunitTest.class.getResourceAsStream("/expected_logical_snapshot.xml"),
-                StandardCharsets.UTF_8.name());
-        String actualXml = FileUtils.readFileToString(f1, StandardCharsets.UTF_8);
-
-        assertEquals(expectedXml.replace("\r\n", "\n"), actualXml.replace("\r\n", "\n"));
+        assertLogicalSnapshot(f1);
 
         f1.delete();
         d1.delete();
