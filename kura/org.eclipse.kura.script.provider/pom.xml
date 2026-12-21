@@ -11,6 +11,10 @@
     <artifactId>org.eclipse.kura.script.provider</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <packaging>bundle</packaging>
+    <properties>
+        <!-- Equinox extracts these embedded JARs on each clean start. Use DEFLATE for smaller installations. -->
+        <kura.script.bundle.compression>STORE</kura.script.bundle.compression>
+    </properties>
     <dependencies>
         <dependency>
             <groupId>org.apache.groovy</groupId>
@@ -626,6 +630,7 @@
                 <configuration>
                     <instructions>
                         <_include>${project.build.directory}/osgi/MANIFEST.MF</_include>
+                        <_compression>${kura.script.bundle.compression}</_compression>
                         <_nodefaultversion>true</_nodefaultversion>
                         <_removeheaders>Include-Resource,Private-Package</_removeheaders>
                         <Private-Package>!*</Private-Package>

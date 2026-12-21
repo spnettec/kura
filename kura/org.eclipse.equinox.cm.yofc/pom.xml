@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.eclipse.kura</groupId>
+        <artifactId>kura-build-parent</artifactId>
+        <version>6.0.0-SNAPSHOT</version>
+        <relativePath>../../build-support/kura-build-parent/pom.xml</relativePath>
+    </parent>
+    <artifactId>org.eclipse.equinox.cm</artifactId>
+    <version>1.6.400-yofc-SNAPSHOT</version>
+    <name>YOFC Configuration Admin (Eclipse Equinox with PID preselection)</name>
+    <properties>
+        <upstream.version>1.6.400</upstream.version>
+        <cm.sources>${project.build.directory}/generated-sources/cm</cm.sources>
+        <maven.compiler.release>17</maven.compiler.release>
+    </properties>
+    <dependencies>
+        <dependency>
+            <groupId>org.eclipse.platform</groupId>
+            <artifactId>org.eclipse.osgi</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.osgi</groupId>
+            <artifactId>org.osgi.service.cm</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.osgi</groupId>
+            <artifactId>org.osgi.service.coordinator</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.osgi</groupId>
+            <artifactId>org.osgi.service.event</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mockito</groupId>
+            <artifactId>mockito-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+    <build>
+        <sourceDirectory>${cm.sources}</sourceDirectory>
+        <plugins>
+            <!-- Compile the pinned sources in a separate GAV. Never modify the upstream JAR. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>equinox-cm-inputs</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>unpack</goal></goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>org.eclipse.platform</groupId>
+                                    <artifactId>org.eclipse.equinox.cm</artifactId>
+                                    <version>${upstream.version}</version>
+                                    <classifier>sources</classifier>
+                                    <includes>**/*.java</includes>
+                                    <outputDirectory>${project.build.directory}/upstream</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>org.eclipse.platform</groupId>
+                                    <artifactId>org.eclipse.equinox.cm</artifactId>
+                                    <version>${upstream.version}</version>
+                                    <includes>about.html,plugin.properties</includes>
+                                    <outputDirectory>${project.build.outputDirectory}</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>prefilter-outside-store-lock</id>
+                        <phase>process-sources</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <copy todir="${cm.sources}" overwrite="true">
+                                    <fileset dir="${project.build.directory}/upstream"/>
+                                    <fileset dir="src/main/java"/>
+                                </copy>
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
+                                         encoding="UTF-8" failOnNoReplacements="true">
+                                    <replacetoken>for (Iterator&lt;ConfigurationImpl&gt; it = resultList.iterator(); it.hasNext();) {
+&#9;&#9;&#9;ConfigurationImpl config = it.next();
+&#9;&#9;&#9;Dictionary&lt;String, Object&gt; properties = config.getAllProperties(false);</replacetoken>
+                                    <replacevalue>PidCandidates.retain(resultList, filter);
+&#9;&#9;for (Iterator&lt;ConfigurationImpl&gt; it = resultList.iterator(); it.hasNext();) {
+&#9;&#9;&#9;ConfigurationImpl config = it.next();
+&#9;&#9;&#9;Dictionary&lt;String, Object&gt; properties = config.getAllProperties(false);</replacevalue>
+                                </replace>
+                                <!-- Only the framework that creates the CM directory can issue first-generation
+                                     writes. Never infer freshness from a missing or unreadable generation. -->
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
+                                         encoding="UTF-8" failOnNoReplacements="true"
+                                         token="private final File store;"
+                                         value="private final File store; private boolean freshStore;"/>
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
+                                         encoding="UTF-8" failOnNoReplacements="true"
+                                         token="store.mkdir();" value="freshStore = store.mkdir();"/>
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
+                                         encoding="UTF-8" failOnNoReplacements="true">
+                                    <replacetoken>writeConfigurationFile(toFile, configProperties);</replacetoken>
+                                    <replacevalue>if (token == null &amp;&amp; freshStore) {
+                        FirstGeneration.write(toFile, configProperties);
+                    } else {
+                        writeConfigurationFile(toFile, configProperties);
+                    }</replacevalue>
+                                </replace>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive><manifestFile>META-INF/MANIFEST.MF</manifestFile></archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
