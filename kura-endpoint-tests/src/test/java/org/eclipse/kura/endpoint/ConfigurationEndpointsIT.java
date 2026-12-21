@@ -535,6 +535,23 @@ class ConfigurationEndpointsIT extends EndpointTestBase {
 
     @ParameterizedTest
     @EnumSource(TransportType.class)
+    public void testUpdateRejectsUndefinedPidBeforeWritingKnownTarget(TransportType type) throws KuraException {
+        useTransport(type, "CONF-V2", "configuration/v2");
+        whenRequestIsPerformed(new MethodSpec("PUT"), "/configurableComponents/configurations/_update",
+                """
+                {"configs":[
+                    {"pid":"foo","properties":{"testProp":{"type":"BOOLEAN","value":true}}},
+                    {"pid":"missing","properties":{"testProp":{"type":"BOOLEAN","value":false}}}
+                ]}
+                """);
+
+        thenResponseCodeIs(404);
+        assertEquals(Map.of(), this.receivedConfigsByPid);
+        Mockito.verify(this.configurationService, Mockito.never()).snapshot();
+    }
+
+    @ParameterizedTest
+    @EnumSource(TransportType.class)
     public void testUpdateConfigurationBooleanPropertyTrue(TransportType type) {
         useTransport(type, "CONF-V2", "configuration/v2");
         whenRequestIsPerformed(new MethodSpec("PUT"), "/configurableComponents/configurations/_update",
@@ -1562,6 +1579,10 @@ class ConfigurationEndpointsIT extends EndpointTestBase {
         this.receivedConfigsByPid.clear();
         this.encryptedPassword = null;
         this.configurationService = Mockito.mock(ConfigurationService.class);
+        // The property conversion tests write to a registered component. Other PIDs
+        // stay absent unless a scenario explicitly provides them.
+        when(this.configurationService.getComponentConfiguration("foo"))
+                .thenReturn(configurationBuilder("foo").withDefinition(ocdBuilder("foo").build()).build());
         this.cryptoService = Mockito.mock(CryptoService.class);
         // Opaque test ciphertext keeps password-redaction assertions distinct from plaintext values.
         when(this.cryptoService.encryptAes(ArgumentMatchers.any(char[].class))).thenAnswer(call ->
