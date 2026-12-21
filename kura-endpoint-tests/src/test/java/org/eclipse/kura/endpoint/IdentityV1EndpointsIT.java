@@ -27,6 +27,7 @@ import org.eclipse.kura.internal.rest.identity.provider.dto.UserDTO;
 import org.eclipse.kura.util.validation.ValidatorOptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import com.google.gson.Gson;
@@ -56,6 +57,7 @@ class IdentityV1EndpointsIT extends EndpointTestBase {
         this.identityServiceMock = mock(LegacyIdentityService.class);
         this.endpoint = new IdentityRestServiceV1();
         this.endpoint.bindLegacyIdentityService(this.identityServiceMock);
+        this.endpoint.bindIdentityService(this.http.identityFixture().service);
         this.endpoint.activate();
         this.endpoint.bindRequestHandlerRegistry(this.cloud);
         this.http.resource(this.endpoint);
@@ -194,6 +196,22 @@ class IdentityV1EndpointsIT extends EndpointTestBase {
 
         thenResponseCodeIs(404);
         thenResponseBodyEqualsJson(EXPECTED_NON_EXISTING_USER_RESPONSE);
+    }
+
+    @Test
+    void identityOperatorCanReadUsersButCannotDeleteAnAdministrator() throws Exception {
+        this.http.identityFixture().create("endpoint.operator", "Endpoint-Operator-1!", List.of("rest.identity"));
+        useTransport(TransportType.REST, MQTT_APP_ID, REST_APP_ID);
+        givenBasicCredentials(Optional.of("endpoint.operator:Endpoint-Operator-1!"));
+        givenIdentityService();
+
+        whenRequestIsPerformed(new MethodSpec(METHOD_SPEC_GET), "/identities");
+        thenRequestSucceeds();
+
+        whenRequestIsPerformed(new MethodSpec(METHOD_SPEC_DELETE, MQTT_METHOD_SPEC_DEL), "/identities",
+                gson.toJson(new UserDTO("endpoint.admin", null, false, false)));
+        thenResponseCodeIs(403);
+        verify(identityServiceMock, never()).deleteUser(anyString());
     }
 
     private void givenUser(UserDTO userParam) {
