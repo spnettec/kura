@@ -47,6 +47,13 @@ if [ -n "${KURA_JVM_ARGS_FILE:-}" ]; then
     exit 1
   fi
   set -- "@$KURA_JVM_ARGS_FILE"
+elif [ -f /etc/kura-startup/compact-jvm ] && [ ! -L /etc/kura-startup/compact-jvm ] &&
+     [ ! -L /etc/kura-startup ] &&
+     [ "$(stat -c '%u:%g:%a' /etc/kura-startup)" = 0:0:755 ] &&
+     [ "$(stat -c '%u:%g:%a:%h:%s' /etc/kura-startup/compact-jvm)" = 0:0:644:1:0 ]; then
+  # Opt-in for small gateways. Keep tiered compilation, defer compilation of less frequent paths.
+  # The empty marker contains no JVM options. Explicit administrator and sealed NM arguments take priority.
+  set -- -XX:+UseSerialGC -XX:CompileThresholdScaling=3.0
 fi
 
 # Older installed launchers may have started a JVM without the instance lock.
@@ -63,7 +70,22 @@ configuration=/tmp/.kura/configuration
 if [ "${CACHE_DIRECTORY:-}" = /var/cache/kura-main-framework ]; then
     configuration="$CACHE_DIRECTORY/configuration"
 fi
-python3 -I -B "${DIR}/bin/kura_framework_config.py" "${DIR}" "$configuration" || exit 1
+# The cache is opt-in and only applies to this packaged compact profile.
+# No configurable JVM argument is read from the cache or the helper's stdout.
+if [ "$configuration" = /var/cache/kura-main-framework/configuration ] &&
+   [ "${1:-}" = -XX:+UseSerialGC ] && [ -d /var/cache/kura-startup-v1 ] &&
+   [ -z "${KURA_CONTROLLED_RECOVERY_ID:-}" ] && [ ! -e /var/lib/kura-recovery-launch ]; then
+    mode=$(python3 -I -B "${DIR}/bin/kura_framework_config.py" "${DIR}" "$configuration" --startup-cache) || exit 1
+    case "$mode" in
+        equinox|combined)
+            set -- "$@" -Dosgi.sharedConfiguration.area=file:/var/cache/kura-startup-v1/ -Dosgi.checkConfiguration=true
+            if [ "$mode" = combined ]; then
+                set -- "$@" -Xshare:auto -XX:SharedArchiveFile=/var/cache/kura-startup-v1/kura.jsa
+            fi ;;
+    esac
+else
+    python3 -I -B "${DIR}/bin/kura_framework_config.py" "${DIR}" "$configuration" || exit 1
+fi
 
 # A failed console redirection in the child would publish the PID of a dead process.
 exec 4>>/var/log/kura-console.log || exit 1

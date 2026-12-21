@@ -33,6 +33,10 @@ www-test
 *.cache.*
 manifests
 bin/
+# This is a shipped launcher source, not compiler output.
+!/kura/distrib/src/main/resources/unfiltered/pkg/bin/
+/kura/distrib/src/main/resources/unfiltered/pkg/bin/*
+!/kura/distrib/src/main/resources/unfiltered/pkg/bin/kura_startup_cache.py
 +# IntelliJ Idea
 .idea/
 *.iml

@@ -5,7 +5,6 @@ import fcntl
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,11 +130,13 @@ def check_api_bundles(home, configured):
     if len(lines) != 1:
         raise ValueError('Expected one Equinox bundle list')
     archives = []
+    paths = []
     for entry in lines[0].removeprefix(b'osgi.bundles=').split(b','):
         match = re.fullmatch(BUNDLE_ENTRY, entry)
         if match is None:
             raise ValueError('Invalid generated Equinox bundle entry')
         path = Path(os.fsdecode(match[1]))
+        paths.append(path)
         try:
             with zipfile.ZipFile(path) as archive:
                 try:
@@ -172,8 +173,11 @@ def check_api_bundles(home, configured):
                 raise ValueError(f'{path.name} requires {package} {requirement}, '
                                  f'incompatible with Core {API_VERSION}')
 
+    return paths
 
-def publish(home, directory):
+
+def publish(home, directory, use_cache=False):
+    selected = ''
     recovery = None
     if 'KURA_CONTROLLED_RECOVERY_ID' in os.environ or os.path.lexists('/var/lib/kura-recovery-launch'):
         sys.path.insert(0, str(home / 'bin'))
@@ -189,12 +193,16 @@ def publish(home, directory):
         try:
             fd = os.open(pending, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             with os.fdopen(fd, 'wb') as output:
-                with (home / 'framework/config.ini').open('rb') as template:
-                    shutil.copyfileobj(template, output)
-                output.flush()
+                template = (home / 'framework/config.ini').read_bytes()
                 package_states = native_package_states(home)
                 configured = generate_bundle_list(home, package_states)
-                check_api_bundles(home, configured)
+                bundles = check_api_bundles(home, configured)
+                if use_cache and recovery is None:
+                    import kura_startup_cache as cache
+                    selected = cache.select(home, package_states, template + configured, bundles)
+                    if selected:
+                        template = template.replace(cache.CASCADE + b'\n', b'osgi.configuration.cascaded=true\n')
+                output.write(template)
                 if recovery is not None:
                     marker = b'\nosgi.bundles='
                     launch.require(configured.count(marker) == 1)
@@ -210,6 +218,7 @@ def publish(home, directory):
             pending.unlink(missing_ok=True)
     finally:
         os.close(lock)
+    return selected
 
 
 if __name__ == '__main__':
@@ -217,6 +226,8 @@ if __name__ == '__main__':
         if sys.argv[1] == '--check-api':
             check_api_bundles(Path(sys.argv[2]), sys.stdin.buffer.read())
         else:
-            publish(Path(sys.argv[1]), Path(sys.argv[2]))
+            selected = publish(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:] == ['--startup-cache'])
+            if selected:
+                print(selected)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         sys.exit(f'Cannot publish Equinox configuration: {error}')

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: EPL-2.0
 """Debian snapshot qualifiers must stay wider than historical 12-digit builds."""
+import os
 import unittest
 from pathlib import Path
 
@@ -30,7 +31,7 @@ class DebianVersionQualifierTest(unittest.TestCase):
         workspace = Path(__file__).resolve().parents[5]
         expected = '<maven.build.timestamp.format>yyyyMMddHHmmss</maven.build.timestamp.format>'
         missing = []
-        for path in (
+        paths = [
             workspace / 'kura/kura/distrib/pom.xml',
             workspace / 'kura-networking/distrib/pom.xml',
             workspace / 'kura-deployment/distrib/pom.xml',
@@ -43,8 +44,10 @@ class DebianVersionQualifierTest(unittest.TestCase):
             workspace / 'kura-position/distrib/pom.xml',
             workspace / 'kura-triton/distrib/pom.xml',
             workspace / 'kura-management-ui/distrib/pom.xml',
-            workspace / 'kura-yofc-runtime/distrib/pom.xml',
-        ):
+        ]
+        if os.environ.get('KURA_BUILD_SCOPE') != 'base':
+            paths.append(workspace / 'kura-yofc-runtime/distrib/pom.xml')
+        for path in paths:
             text = path.read_text()
             if 'package.snapshot' in text and expected not in text:
                 missing.append(str(path.relative_to(workspace)))

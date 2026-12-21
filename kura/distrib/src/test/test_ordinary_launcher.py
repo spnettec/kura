@@ -303,6 +303,28 @@ except OSError:
         self.assertTrue((configuration / 'config.ini').is_file())
         self.assertFalse((self.root / 'configuration').exists())
 
+    @unittest.skipUnless(sys.platform == 'linux' and os.geteuid() == 0, 'Root-owned Linux launcher inputs required')
+    def test_compact_jvm_only_accepts_an_empty_marker_without_explicit_options(self):
+        self.nm_startup.mkdir()
+        self.nm_startup.chmod(0o755)
+        marker = self.nm_startup / 'compact-jvm'
+        marker.touch()
+        marker.chmod(0o644)
+        result = self.launch(extra_env={'KURA_NM_STARTUP_ARGS': str(self.nm_args)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[:3], ['-XX:+UseSerialGC', '-XX:CompileThresholdScaling=3.0', '-Xms512m'])
+        self.record.unlink()
+        args = self.root / 'explicit.args'
+        args.touch()
+        result = self.launch(args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[:2], ['@' + str(args), '-Xms512m'])
+        self.record.unlink()
+        marker.write_text('-XX:+UseSerialGC')
+        result = self.launch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.args()[0], '-Xms512m')
+
     def test_absent_opt_in_keeps_historical_arguments_and_no_agent_dependency(self):
         result = self.launch()
         self.assertEqual(result.returncode, 0, result.stderr)
