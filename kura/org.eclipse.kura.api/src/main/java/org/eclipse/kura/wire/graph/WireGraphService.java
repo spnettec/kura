@@ -25,6 +25,38 @@ import org.osgi.annotation.versioning.ProviderType;
 @ProviderType
 public interface WireGraphService {
 
+    /** An absolute position in the persisted graph, in canvas coordinates. */
+    final class Position {
+        private final float x;
+        private final float y;
+
+        public Position(float x, float y) {
+            this.x = x;
+            this.y = y;
+        }
+
+        public float x() { return this.x; }
+        public float y() { return this.y; }
+    }
+
+    /** Whether this provider supports graph-only, revision-checked edits. */
+    default boolean supportsLayoutUpdate() {
+        return false;
+    }
+
+    /**
+     * Changes only positions and connections between existing endpoints. The
+     * baseline covers the persisted graph, including membership and port counts.
+     * No component properties or factory lifecycles are submitted. As for
+     * updateIfUnchanged, do not replay an uncertain submission.
+     */
+    default void updateLayoutIfUnchanged(String revision, java.util.Map<String, Position> moves,
+            java.util.List<MultiportWireConfiguration> added, java.util.List<MultiportWireConfiguration> removed)
+            throws KuraException {
+        throw new org.eclipse.kura.configuration.ConfigurationRevisionService.Rejected(
+                org.eclipse.kura.configuration.ConfigurationRevisionService.Reason.UNSUPPORTED);
+    }
+
     /** Paired persisted topology and component views for a local graph editor. */
     final class EditingView {
         private final WireGraphConfiguration graph;

@@ -146,11 +146,13 @@ public final class BaseAssetConfiguration {
             return;
         }
 
-        logger.info("updating asset configuration...");
-        final long start = System.currentTimeMillis();
+        logger.debug("updating asset configuration...");
+        final long start = logger.isDebugEnabled() ? System.nanoTime() : 0L;
         final Map<String, Object> updatedConfiguration = updateConfiguration(context, assetDescriptor,
                 new HashMap<>(this.properties), driverDescriptor);
-        logger.info("updating asset configuration...done in {} ms", System.currentTimeMillis() - start);
+        if (start != 0L) {
+            logger.debug("updating asset configuration...done in {} ms", (System.nanoTime() - start) / 1_000_000L);
+        }
 
         if (updatedConfiguration != null) {
             this.properties = updatedConfiguration;

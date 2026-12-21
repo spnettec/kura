@@ -33,8 +33,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -159,6 +159,9 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
 
     private SingleServiceTracker<Driver> driverServiceTracker;
 
+    private static final ThreadFactory IO_THREADS = Thread.ofVirtual().name("kura-asset-io-", 0).factory();
+    private static final ThreadFactory CONFIG_THREADS = Thread.ofVirtual().name("kura-asset-config-", 0).factory();
+
     private BaseAssetExecutor executor;
 
     private final AtomicReference<DriverState> driverState = new AtomicReference<>();
@@ -172,11 +175,11 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
      *            the service properties
      */
     protected void activate(final ComponentContext componentContext, final Map<String, Object> properties) {
-        logger.info("activating...");
+        logger.debug("activating...");
         this.context = componentContext;
         this.executor = initBaseAssetExecutor();
         updated(properties);
-        logger.info("activating...done");
+        logger.debug("activating...done");
     }
 
     /**
@@ -187,14 +190,16 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
      */
     public void updated(final Map<String, Object> properties) {
 
-        logger.info("loading asset configuration...");
-        final long start = System.currentTimeMillis();
+        logger.debug("loading asset configuration...");
+        final long start = logger.isDebugEnabled() ? System.nanoTime() : 0L;
         try {
             this.config = new BaseAssetConfiguration(getOCD(), this.context, properties);
         } catch (final Exception e) {
             logger.warn("Failed to retrieve properties from config", e);
         }
-        logger.info("loading asset configuration...done in {} ms", System.currentTimeMillis() - start);
+        if (start != 0L) {
+            logger.debug("loading asset configuration...done in {} ms", (System.nanoTime() - start) / 1_000_000L);
+        }
 
         reopenDriverTracker(this.config.getAssetConfiguration().getDriverPid());
     }
@@ -660,14 +665,13 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
 
     protected BaseAssetExecutor initBaseAssetExecutor() {
 
-        // TODO make this configurable and maybe allow using shared thread pools
+        return new BaseAssetExecutor(serialExecutor(IO_THREADS), serialExecutor(CONFIG_THREADS));
+    }
 
-        final ExecutorService ioExecutor = new ThreadPoolExecutor(1, Runtime.getRuntime().availableProcessors() * 2,
-                60L, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
-        final ExecutorService configExecutor = new ThreadPoolExecutor(0, 1, 60L, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>());
-
-        return new BaseAssetExecutor(ioExecutor, configExecutor);
+    private static ThreadPoolExecutor serialExecutor(ThreadFactory threads) {
+        // One FIFO per asset and operation type. A virtual worker drains a burst then
+        // exits immediately. Idle assets retain neither a worker nor a platform thread.
+        return new ThreadPoolExecutor(0, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), threads);
     }
 
     /** {@inheritDoc} */

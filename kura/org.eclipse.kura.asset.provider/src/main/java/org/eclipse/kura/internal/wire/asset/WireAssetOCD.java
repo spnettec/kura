@@ -49,14 +49,29 @@ public class WireAssetOCD extends BaseAssetOCD {
         }
     }
 
-    public WireAssetOCD() {
-        Tmetadata meta = null;
+    private Tmetadata wireMetadata(Bundle bundle) {
+        if (bundle == null) { return null; }
         try {
-            meta = ComponentUtil.readMetadata(FrameworkUtil.getBundle(this.getClass()),
-                    WireAssetConstants.CONF_PID.value());
-        } catch (Exception e) {
-
+            // Core ships only the BaseAsset designation. Avoid opening its ZIP entry
+            // from every driver's virtual thread. Other bundles and additional
+            // descriptors (including fragments) still get normal PID discovery.
+            if (getClass() == WireAssetOCD.class && bundle == FrameworkUtil.getBundle(BaseAssetOCD.class)) {
+                var entries = bundle.findEntries("OSGI-INF/metatype/", "*.xml", false);
+                if (entries != null && entries.hasMoreElements()
+                        && "/OSGI-INF/metatype/org.eclipse.kura.asset.xml".equals(entries.nextElement().getPath())
+                        && !entries.hasMoreElements()) {
+                    return null;
+                }
+            }
+            return ComponentUtil.readMetadata(bundle, WireAssetConstants.CONF_PID.value());
+        } catch (Exception unavailable) {
+            return null;
         }
+    }
+
+    public WireAssetOCD() {
+        final Bundle bundle = FrameworkUtil.getBundle(this.getClass());
+        final Tmetadata meta = wireMetadata(bundle);
         if (meta != null) {
             this.localization = meta.getLocalization();
             this.localeUrls = meta.getLocaleUrls();
@@ -74,8 +89,8 @@ public class WireAssetOCD extends BaseAssetOCD {
             setName("%name");
             setDescription("%description");
             setLocalization("OSGI-INF/l10n/WireAsset");
-            final Bundle bundle = FrameworkUtil.getBundle(this.getClass());
-            if (bundle != null) {
+            // BaseAssetOCD already resolved the same locale URLs for Core.
+            if (bundle != null && bundle != FrameworkUtil.getBundle(BaseAssetOCD.class)) {
                 final Enumeration<URL> entries = bundle.findEntries("OSGI-INF/l10n", "*.properties", false);
                 if (entries != null) {
                     final List<URL> urlList = Collections.list(entries);

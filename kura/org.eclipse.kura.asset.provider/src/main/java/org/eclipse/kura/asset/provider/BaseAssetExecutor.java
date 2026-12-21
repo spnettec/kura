@@ -15,6 +15,7 @@ package org.eclipse.kura.asset.provider;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.slf4j.Logger;
@@ -62,17 +63,28 @@ public class BaseAssetExecutor {
     public CompletableFuture<Void> runConfig(final Runnable task) {
 
         final CompletableFuture<Void> next = new CompletableFuture<>();
-        final CompletableFuture<Void> previous = this.queue.getAndSet(next);
+        // A null tail marks a closed executor. Already accepted cleanup work must
+        // still be able to submit after an earlier configuration task completes.
+        final CompletableFuture<Void> previous = this.queue.getAndUpdate(tail -> tail == null ? null : next);
+        if (previous == null) {
+            return CompletableFuture.failedFuture(new RejectedExecutionException("Asset configuration executor closed"));
+        }
 
-        previous.whenComplete((ok, err) -> this.configExecutor.execute(() -> {
+        previous.whenComplete((ok, err) -> {
             try {
-                task.run();
-                next.complete(null);
-            } catch (Exception e) {
-                logger.warn("Asset task failed", e);
+                this.configExecutor.execute(() -> {
+                    try {
+                        task.run();
+                        next.complete(null);
+                    } catch (Exception e) {
+                        logger.warn("Asset task failed", e);
+                        next.completeExceptionally(e);
+                    }
+                });
+            } catch (RejectedExecutionException e) {
                 next.completeExceptionally(e);
             }
-        }));
+        });
 
         return next;
     }
@@ -82,7 +94,10 @@ public class BaseAssetExecutor {
             this.ioExecutor.shutdown();
         }
         if (!this.isConfigExecutorShared) {
-            this.configExecutor.shutdown();
+            final CompletableFuture<Void> pending = this.queue.getAndSet(null);
+            if (pending != null) {
+                pending.whenComplete((ok, err) -> this.configExecutor.shutdown());
+            }
         }
     }
 }
