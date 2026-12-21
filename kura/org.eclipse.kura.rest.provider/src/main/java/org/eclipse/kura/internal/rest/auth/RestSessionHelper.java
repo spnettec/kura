@@ -191,13 +191,14 @@ public class RestSessionHelper {
 
         session.invalidate();
 
-        Cookie[] cookies = request.getCookies();
-        for (Cookie cookie : cookies) {
-            cookie.setMaxAge(0);
-            cookie.setValue(null);
-            cookie.setPath("/");
-            response.addCookie(cookie);
-        }
+        // Cookies are scoped to hosts, not ports. Only expire Jetty's own
+        // session cookie. Never echo or delete another application's cookies.
+        Cookie expired = new Cookie("JSESSIONID", "");
+        expired.setPath("/");
+        expired.setHttpOnly(true);
+        expired.setSecure(request.isSecure());
+        expired.setMaxAge(0);
+        response.addCookie(expired);
     }
 
     public Optional<HttpSession> getExistingSession(final HttpServletRequest request) {

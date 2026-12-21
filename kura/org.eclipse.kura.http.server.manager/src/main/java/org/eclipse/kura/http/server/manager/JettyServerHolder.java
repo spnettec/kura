@@ -18,7 +18,6 @@ import java.io.IOException;
 import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.KeyStore;
 import java.security.cert.PKIXRevocationChecker;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -55,6 +54,7 @@ import org.eclipse.jetty.util.compression.CompressionPool;
 import org.eclipse.jetty.util.compression.DeflaterPool;
 import org.eclipse.jetty.util.thread.QueuedThreadPool;
 import org.eclipse.kura.KuraException;
+import org.eclipse.kura.http.server.manager.BaseSslContextFactory.StartupKeys;
 import org.eclipse.kura.http.server.manager.HttpServiceOptions.RevocationCheckMode;
 import org.eclipse.kura.security.keystore.KeystoreService;
 import org.osgi.framework.BundleContext;
@@ -103,10 +103,17 @@ public class JettyServerHolder {
             addConnector(httpConnector);
         }
 
+        try (var keys = keystoreService.map(StartupKeys::new).orElse(null)) {
+            start(keystoreService, keys, httpServlet, eventListener);
+        }
+    }
+
+    private void start(Optional<KeystoreService> keystoreService, StartupKeys keys, HttpServlet httpServlet,
+            EventListener eventListener) {
         if (keystoreService.isPresent()) {
             for (int port : this.options.getHttpsPorts()) {
                 try {
-                    ServerConnector httpsConnector = createHttpsConnector(keystoreService.get(), port, false);
+                    ServerConnector httpsConnector = createHttpsConnector(keystoreService.get(), keys, port, false);
                     addConnector(httpsConnector);
                 } catch (Exception e) {
                     logger.error("Unable to create https connector", e);
@@ -114,7 +121,7 @@ public class JettyServerHolder {
             }
             for (int port : this.options.getHttpsClientAuthPorts()) {
                 try {
-                    ServerConnector httpsConnector = createHttpsConnector(keystoreService.get(), port, true);
+                    ServerConnector httpsConnector = createHttpsConnector(keystoreService.get(), keys, port, true);
                     addConnector(httpsConnector);
                 } catch (Exception e) {
                     logger.error("Unable to create https connector", e);
@@ -271,8 +278,8 @@ public class JettyServerHolder {
 
     }
 
-    private ServerConnector createHttpsConnector(final KeystoreService keystoreService, final int port,
-            final boolean enableClientAuth) throws KuraException {
+    private ServerConnector createHttpsConnector(final KeystoreService keystoreService, StartupKeys keys,
+            final int port, final boolean enableClientAuth) throws KuraException {
 
         final BaseSslContextFactory sslContextFactory;
 
@@ -283,10 +290,7 @@ public class JettyServerHolder {
             sslContextFactory = new BaseSslContextFactory(keystoreService);
         }
 
-        final KeyStore keystore = keystoreService.getKeyStore();
-
-        sslContextFactory.setKeyStore(keystore);
-        sslContextFactory.setTrustStore(keystore);
+        sslContextFactory.configureStores(keys);
 
         sslContextFactory.setProtocol("TLS");
         sslContextFactory.setTrustManagerFactoryAlgorithm("PKIX");
