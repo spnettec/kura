@@ -81,6 +81,9 @@ import org.eclipse.kura.configuration.metatype.OCD;
 import org.eclipse.kura.configuration.metatype.OCDService;
 import org.eclipse.kura.configuration.metatype.Scalar;
 import org.eclipse.kura.core.configuration.metatype.Tocd;
+import org.eclipse.kura.core.configuration.snapshot.SnapshotQuery;
+import org.eclipse.kura.core.configuration.snapshot.SnapshotImportService;
+import org.eclipse.kura.core.configuration.RecordedConfigurationPlan.ImportOptions;
 import org.eclipse.kura.core.configuration.upgrade.ConfigurationUpgrade;
 import org.eclipse.kura.core.configuration.util.CollectionsUtil;
 import org.eclipse.kura.core.configuration.util.ComponentUtil;
@@ -113,12 +116,13 @@ import org.slf4j.LoggerFactory;
 /**
  * Implementation of ConfigurationService.
  */
-public class ConfigurationServiceImpl implements ConfigurationService, ConfigurationRevisionService, OCDService {
+public class ConfigurationServiceImpl implements ConfigurationService, ConfigurationRevisionService, OCDService, SnapshotQuery, SnapshotImportService {
 
     private static final String GETTING_CONFIGURATION_ERROR = "Error getting Configuration for component: {}. Ignoring it.";
 
     private static final Logger logger = LoggerFactory.getLogger(ConfigurationServiceImpl.class);
-    private static final Pattern SNAPSHOT_FILENAME_PATTERN = Pattern.compile("snapshot_(\\d+)\\.xml");
+    private static final Pattern SNAPSHOT_FILENAME_PATTERN = Pattern.compile("snapshot_(\\d+)\\.(xml|delta)");
+    private SnapshotDelta.Head snapshotHead;
 
     private ComponentContext ctx;
     private BundleContext bundleContext;
@@ -167,6 +171,14 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
     private final ExternalConfigurations externalConfigurations = new ExternalConfigurations(
             System.getProperty(ExternalConfigurations.RESERVED_PIDS_PROPERTY, ""));
+    private Set<String> largeRevisionPids = Set.of();
+
+    private ConfigurationRevision.Budget revisionBudget(String pid) {
+        String factory = this.factoryPidByPid.get(pid);
+        return this.largeRevisionPids.contains(pid) || factory != null && this.largeRevisionPids.contains(factory)
+                ? ConfigurationRevision.Budget.LARGE : ConfigurationRevision.Budget.DEFAULT;
+    }
+
     private final ConfigurationRevision configurationRevision = new ConfigurationRevision();
     private final Map<String, Long> revisionAdmissions = new HashMap<>();
     private final Map<String, Map<String, Object>> revisionPending = new HashMap<>();
@@ -285,6 +297,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         try {
             initializeIntentJournal(java.nio.file.Path.of(this.systemService.getKuraDataDirectory()));
             this.intentJournal.requireStartup();
+            String largePids = this.bundleContext.getProperty("kura.configuration.revision.large.pids");
+            this.largeRevisionPids = largePids == null ? Set.of() : java.util.Arrays.stream(largePids.split(","))
+                    .map(String::trim).filter(pid -> !pid.isEmpty()).collect(java.util.stream.Collectors.toUnmodifiableSet());
             loadLatestSnapshotInConfigAdmin();
         } catch (Exception e) {
             closeIntentJournal();
@@ -506,7 +521,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             catch (IOException e) { throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e); }
         }
         return new ConfigurationRevisionService.Read(current, this.configurationRevision.token(current, changes,
-                this.revisionAdmissions.getOrDefault(pid, 0L)));
+                this.revisionAdmissions.getOrDefault(pid, 0L), revisionBudget(pid)));
     }
 
     @Override
@@ -613,7 +628,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         // readRevision uses the existing explicit CM/SCC password-source rules.
         var original = readRevision(pid);
         var configuration = original.configuration();
-        Map<String,Object> properties = ConfigurationRevision.copyEditProperties(configuration.getConfigurationProperties());
+        Map<String,Object> properties = ConfigurationRevision.copyEditProperties(
+                configuration.getConfigurationProperties(), revisionBudget(pid));
         ComponentConfiguration detached = new ComponentConfiguration() {
             @Override public String getPid() { return pid; }
             @Override public OCD getDefinition() { return configuration.getDefinition(); }
@@ -628,7 +644,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             catch (IOException e) { throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e); }
         }
         if (!original.revision().equals(this.configurationRevision.token(detached, changes,
-                this.revisionAdmissions.getOrDefault(pid,0L)))) { throw new Rejected(Reason.CONFLICT); }
+                this.revisionAdmissions.getOrDefault(pid,0L), revisionBudget(pid)))) { throw new Rejected(Reason.CONFLICT); }
         return new ConfigurationRevisionService.Read(detached, original.revision());
     }
 
@@ -738,7 +754,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 ConfigurationRevisionService.Read read = readRevision(pid);
                 ComponentConfiguration config = read.configuration();
                 OCD definition = config.getDefinition();
-                Map<String, Object> properties = ConfigurationRevision.copyEditProperties(config.getConfigurationProperties());
+                Map<String, Object> properties = ConfigurationRevision.copyEditProperties(
+                        config.getConfigurationProperties(), revisionBudget(pid));
                 ComponentConfiguration detached = new ComponentConfiguration() {
                     @Override public String getPid() { return pid; }
                     @Override public OCD getDefinition() { return definition; }
@@ -756,7 +773,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     public synchronized void applyConfigurationPlanIfUnchanged(List<ComponentConfiguration> updates,
             List<ConfigurationRevisionService.Creation> creations, Set<String> deletions,
             Map<String, String> expectedRevisions) throws KuraException {
-        applyConfigurationPlan(updates, creations, deletions, expectedRevisions, null);
+        applyConfigurationPlan(updates, creations, deletions, expectedRevisions, null, null);
     }
 
     @Override
@@ -765,17 +782,18 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             Map<String, String> expectedRevisions, ConfigurationRevisionService.DeletionGuard deletionGuard)
             throws KuraException {
         if (deletionGuard == null) { throw new Rejected(Reason.INVALID_ARGUMENT); }
-        applyConfigurationPlan(updates, creations, deletions, expectedRevisions, deletionGuard);
+        applyConfigurationPlan(updates, creations, deletions, expectedRevisions, deletionGuard, null);
     }
 
     private void applyConfigurationPlan(List<ComponentConfiguration> updates,
             List<ConfigurationRevisionService.Creation> creations, Set<String> deletions,
-            Map<String, String> expectedRevisions, ConfigurationRevisionService.DeletionGuard deletionGuard)
-            throws KuraException {
+            Map<String, String> expectedRevisions, ConfigurationRevisionService.DeletionGuard deletionGuard,
+            ImportOptions importing) throws KuraException {
         requireOrdinaryWrite();
+        int limit = importing == null ? 512 : RecordedConfigurationPlan.IMPORT_LIMIT;
         if (updates == null || creations == null || deletions == null || expectedRevisions == null
                 || updates.size() + creations.size() + deletions.size() == 0
-                || updates.size() + creations.size() + deletions.size() > 512 || expectedRevisions.size() > 512) {
+                || updates.size() + creations.size() + deletions.size() > limit || expectedRevisions.size() > limit) {
             throw new Rejected(Reason.INVALID_ARGUMENT);
         }
         // Snapshot caller-owned collections before checking or performing any mutation.
@@ -810,12 +828,42 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             if (!before.containsKey(pid) || removed.contains(pid) || pending.containsKey(pid)) {
                 throw new Rejected(Reason.INVALID_ARGUMENT);
             }
-            Map<String, Object> patch = ConfigurationRevision.copyEditProperties(update.getConfigurationProperties());
-            requireUnchangedIdentity(patch, before.get(pid).getConfigurationProperties());
-            Map<String, Object> submission = this.activatedSelfConfigComponents.contains(pid)
-                    ? ConfigurationRevision.overlay(before.get(pid).getConfigurationProperties(), patch) : patch;
-            submissions.add(new ComponentConfigurationImpl(pid, null, submission));
-            pending.put(pid, ConfigurationRevision.copyEditProperties(patch));
+            var budget = importing == null ? ConfigurationRevision.Budget.DEFAULT : revisionBudget(pid);
+            Map<String, Object> patch = ConfigurationRevision.copyEditProperties(update.getConfigurationProperties(), budget);
+            Map<String, Object> original = before.get(pid).getConfigurationProperties();
+            requireUnchangedIdentity(patch, original);
+            Set<String> drop = importing == null ? Set.of() : importing.removals().getOrDefault(pid, Set.of());
+            boolean self = this.activatedSelfConfigComponents.contains(pid);
+            if (!drop.isEmpty()) {
+                if (!self || !original.keySet().containsAll(drop) || !Collections.disjoint(drop, patch.keySet())
+                        || !Collections.disjoint(drop, Set.of(KURA_SERVICE_PID, Constants.SERVICE_PID,
+                        ConfigurationAdmin.SERVICE_FACTORYPID, "service.bundleLocation", "component.id", "component.name"))) {
+                    throw new Rejected(Reason.INVALID_ARGUMENT);
+                }
+                original = new HashMap<>(original);
+                original.keySet().removeAll(drop);
+            }
+            Map<String, Object> submission = self ? ConfigurationRevision.overlay(original, patch, budget) : patch;
+            // A committed string must still fit the next revision read, including
+            // the configured large graph profile. Check UTF-8 before dispatch.
+            int maxBytes = revisionBudget(pid).stringBytes;
+            for (Object value : submission.values()) {
+                if (value instanceof String text && (text.length() > maxBytes
+                        || text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > maxBytes)) {
+                    throw new Rejected(Reason.INVALID_ARGUMENT);
+                }
+            }
+            if (importing != null) {
+                // A patch and its old values can individually fit but overflow
+                // when combined. Check the prospective revision before dispatch.
+                var next = self ? submission : ConfigurationRevision.overlay(original, patch, budget);
+                this.configurationRevision.token(new ConfigurationUpdate(before.get(pid), next), 0, 0, budget);
+            }
+            submissions.add(drop.isEmpty() ? new ComponentConfigurationImpl(pid, null, submission)
+                    : new SelfReplacement(pid, submission));
+            var expected = ConfigurationRevision.copyEditProperties(patch, budget);
+            for (String name : drop) expected.put(name, null);
+            pending.put(pid, expected);
         }
         List<ConfigurationRevisionService.Creation> copiedCreations = new ArrayList<>();
         Set<String> created = new HashSet<>();
@@ -827,7 +875,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             if (!factories.contains(creation.factoryPid())) { throw new Rejected(Reason.UNSUPPORTED); }
             this.externalConfigurations.rejectFactoryOperation(pid);
             if (!removed.contains(pid)) { requirePlanPidAbsent(pid); }
-            Map<String, Object> properties = ConfigurationRevision.copyEditProperties(creation.properties());
+            var budget = importing == null ? ConfigurationRevision.Budget.DEFAULT : revisionBudget(creation.factoryPid());
+            Map<String, Object> properties = ConfigurationRevision.copyEditProperties(creation.properties(), budget);
             for (String name : Set.of(Constants.SERVICE_PID, "service.bundleLocation", "component.id", "component.name")) {
                 if (properties.containsKey(name)) { throw new Rejected(Reason.INVALID_ARGUMENT); }
             }
@@ -836,12 +885,17 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                         && !creation.factoryPid().equals(properties.get(ConfigurationAdmin.SERVICE_FACTORYPID))) {
                 throw new Rejected(Reason.INVALID_ARGUMENT);
             }
-            Map<String, Object> expectedProperties = ConfigurationRevision.copyEditProperties(properties);
+            Map<String, Object> expectedProperties = ConfigurationRevision.copyEditProperties(properties, budget);
             // Factory identity is owned by ConfigurationService; a self-configuring
             // component's public view need not repeat the synthesized CM identity.
             expectedProperties.remove(KURA_SERVICE_PID);
             expectedProperties.remove(ConfigurationAdmin.SERVICE_FACTORYPID);
             properties.put(ConfigurationAdmin.SERVICE_FACTORYPID, creation.factoryPid());
+            if (importing != null) {
+                var view = new HashMap<>(properties);
+                view.put(KURA_SERVICE_PID, pid);
+                ConfigurationRevision.checkImportProperties(view, budget);
+            }
             copiedCreations.add(new ConfigurationRevisionService.Creation(creation.factoryPid(), pid, properties));
             pending.put(pid, expectedProperties);
         }
@@ -854,6 +908,8 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         withProviderValidation(validation, created, 0, () -> {
             if (deletionGuard != null) {
                 requireDeletionClosure(deletionGuard, removed, before, validation);
+            }
+            if (deletionGuard != null || importing != null) {
                 // Native validation/public-view callbacks can re-enter Core. Check
                 // displayed guards again at the final admission boundary.
                 try (ProviderConfigurationReads.Budget ignored = this.providerReads.budget()) {
@@ -867,9 +923,11 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             for (ConfigurationRevisionService.Creation creation : copiedCreations) {
                 validateStaticFactoryTypes(creation);
             }
+            if (importing != null && getSnapshots().stream().mapToLong(Long::longValue).max().orElse(0L)
+                    != importing.latest()) throw new Rejected(Reason.CONFLICT);
             Set<String> admitted = new HashSet<>(guards.keySet()); admitted.addAll(created);
             for (String pid : admitted) { this.revisionAdmissions.merge(pid, 1L, Long::sum); }
-            try (var dispatch = beginDispatch("plan", admitted)) {
+            try (var dispatch = beginDispatch(importing == null ? "plan" : "import", admitted)) {
                 for (String pid : removed) { deleteFactoryConfiguration(pid, false); }
                 for (ConfigurationRevisionService.Creation creation : copiedCreations) {
                     createFactoryConfiguration(creation.factoryPid(), creation.pid(), creation.properties(), false);
@@ -918,10 +976,39 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         ConfigurationOperationStore.uuid(operationId);
         requireOrdinaryWrite();
         if (this.intentJournal == null) throw new Rejected(Reason.UNSUPPORTED);
-        var plan = new RecordedConfigurationPlan(updates, creations, deletions, expectedRevisions, deletionGuard);
+        dispatchRecorded(operationId, new RecordedConfigurationPlan(updates, creations, deletions,
+                expectedRevisions, deletionGuard));
+    }
+
+    @Override
+    public synchronized void applySnapshotImportIfUnchanged(String operationId, long expectedLatest,
+            List<ComponentConfiguration> updates, List<Creation> creations, Map<String,String> revisions,
+            Map<String, Set<String>> removals) throws KuraException {
+        ConfigurationOperationStore.uuid(operationId);
+        requireOrdinaryWrite();
+        if (this.intentJournal == null) throw new Rejected(Reason.UNSUPPORTED);
+        if (removals == null || removals.size() > RecordedConfigurationPlan.IMPORT_LIMIT)
+            throw new Rejected(Reason.INVALID_ARGUMENT);
+        Map<String, Set<String>> detached = new HashMap<>();
+        long count = 0;
+        for (var entry : removals.entrySet()) {
+            String pid = RecordedConfigurationPlan.pid(entry.getKey());
+            Set<String> keys = entry.getValue();
+            if (keys == null || keys.size() > revisionBudget(pid).fields || keys.stream().anyMatch(java.util.Objects::isNull))
+                throw new Rejected(Reason.INVALID_ARGUMENT);
+            count += keys.size();
+            if (count > 500_000) throw new Rejected(Reason.INVALID_ARGUMENT);
+            detached.put(pid, Set.copyOf(keys));
+        }
+        var options = new ImportOptions(expectedLatest, detached, this::revisionBudget);
+        dispatchRecorded(operationId, new RecordedConfigurationPlan(updates, creations, Set.of(), revisions,
+                null, options));
+    }
+
+    private void dispatchRecorded(String operationId, RecordedConfigurationPlan plan) throws KuraException {
         try (var operation = this.intentJournal.clientOperation(operationId, plan)) {
             try {
-                applyConfigurationPlan(plan.updates, plan.creations, plan.deletions, plan.guards, plan.deletionGuard);
+                applyConfigurationPlan(plan.updates, plan.creations, plan.deletions, plan.guards, plan.deletionGuard, plan.importing);
                 operation.requireCommitted();
             } catch (KuraException | RuntimeException | Error failure) {
                 try { operation.rejectIfUndispatched(failure); }
@@ -1015,7 +1102,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     for (var keys = properties.keys(); keys.hasMoreElements();) {
                         String key = keys.nextElement(); values.put(key, properties.get(key));
                     }
-                    requireNoDeletionReferences(values, pidProperties, targetProperties, registeredTargets);
+                    requireNoDeletionReferences(values.get(KURA_SERVICE_PID), values, pidProperties, targetProperties, registeredTargets);
                 }
             }
             // Component-owned public views may contain references not repeated in CM.
@@ -1025,12 +1112,12 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 if (configuration == null || configuration.getConfigurationProperties() == null) {
                     throw new Rejected(Reason.UNSUPPORTED);
                 }
-                requireNoDeletionReferences(configuration.getConfigurationProperties(), pidProperties,
+                requireNoDeletionReferences(configuration.getPid(), configuration.getConfigurationProperties(), pidProperties,
                         targetProperties, registeredTargets);
             }
             for (ComponentConfiguration configuration : proposed) {
                 if (!removed.contains(configuration.getPid())) {
-                    requireNoDeletionReferences(configuration.getConfigurationProperties(), pidProperties,
+                    requireNoDeletionReferences(configuration.getPid(), configuration.getConfigurationProperties(), pidProperties,
                             targetProperties, registeredTargets);
                 }
             }
@@ -1092,9 +1179,13 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 && ("ConfigurableComponent".equals(referenceName) || "SelfConfiguringComponent".equals(referenceName));
     }
 
-    private void requireNoDeletionReferences(Map<String, Object> values, Set<String> pidProperties,
+    private void requireNoDeletionReferences(Object pid, Map<String, Object> values, Set<String> pidProperties,
             Map<String, List<Map<String, Object>>> targets, Set<String> registeredTargets) throws Rejected {
-        if (values.size() > 4096) { throw new Rejected(Reason.UNSUPPORTED); }
+        // Scan every field even on opted-in large instances. Keep the original
+        // bound on ordinary instances and unidentifiable CM dictionaries.
+        if (values.size() > 4096 && (!(pid instanceof String id) || values.size() > revisionBudget(id).fields)) {
+            throw new Rejected(Reason.UNSUPPORTED);
+        }
         for (var entry : values.entrySet()) {
             if (entry.getValue() == null) { continue; }
             if (pidProperties.contains(entry.getKey())) {
@@ -1170,7 +1261,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 before.revision().getBytes(java.nio.charset.StandardCharsets.US_ASCII))) {
             throw new Rejected(Reason.CONFLICT);
         }
-        var attributes = ConfigurationRevision.attributes(before.configuration().getDefinition());
+        var attributes = ConfigurationRevision.attributes(before.configuration().getDefinition(), revisionBudget(pid));
         for (var entry : patch.entrySet()) {
             AD attribute = attributes.get(entry.getKey());
             if (Set.of(ConfigurationService.KURA_SERVICE_PID, Constants.SERVICE_PID,
@@ -1190,7 +1281,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
         if (!revisionTargetTracked(pid)) { throw new Rejected(Reason.UNSUPPORTED); }
         Map<String, Object> submission = this.activatedSelfConfigComponents.contains(pid)
-                ? ConfigurationRevision.overlay(before.configuration().getConfigurationProperties(), patch)
+                ? ConfigurationRevision.overlay(before.configuration().getConfigurationProperties(), patch, revisionBudget(pid))
                 : ConfigurationRevision.copyPatch(patch);
         withProviderValidation(List.of(new ComponentConfigurationImpl(pid, null, submission)), 0, () -> {
             // Invalidate admission even if the legacy update later reports a partial failure.
@@ -1235,7 +1326,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
     // Don't perform internal calls to this method
     @Override
-    public synchronized void updateConfigurations(List<ComponentConfiguration> configsToUpdate) throws KuraException {
+    public void updateConfigurations(List<ComponentConfiguration> configsToUpdate) throws KuraException {
         updateConfigurations(configsToUpdate, true);
     }
 
@@ -1258,25 +1349,32 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     @Override
     public void updateConfigurations(List<ComponentConfiguration> configsToUpdate, boolean takeSnapshot)
             throws KuraException {
-        requireOrdinaryWrite(); // a blocked controlled recovery answers before any argument is examined
-        if (!this.updateAdmittedInternally) {
-            requireDefinitions(configsToUpdate);
-        }
-        // Not synchronized as a whole on purpose: the dispatch holds the service lock, the uptake wait below does
-        // not, so that the component which receives the update may call back into this service meanwhile.
         Map<String, Map<String, Object>> submitted = new HashMap<>();
-        for (ComponentConfiguration config : configsToUpdate) {
-            if (config != null && config.getConfigurationProperties() != null) {
-                submitted.put(config.getPid(), config.getConfigurationProperties());
-            }
-        }
         List<ComponentConfiguration> applied = new ArrayList<>();
-        dispatchUpdate(configsToUpdate, takeSnapshot, applied);
-        if (this.updateAdmittedInternally) {
-            return; // the conditional and plan writers reconcile their own outcomes
+        synchronized (this) {
+            // Keep admission, the internal-call flag and dispatch under the same
+            // lock. Release it before waiting for Config Admin callbacks, also
+            // when called via the convenience overload or the audit service.
+            requireOrdinaryWrite();
+            if (!this.updateAdmittedInternally) requireDefinitions(configsToUpdate);
+            for (ComponentConfiguration config : configsToUpdate) {
+                if (config != null && config.getConfigurationProperties() != null) {
+                    submitted.put(config.getPid(), config.getConfigurationProperties());
+                }
+            }
+            dispatchUpdate(configsToUpdate, takeSnapshot, applied);
+            if (this.updateAdmittedInternally) return; // named writes reconcile through their own receipts
         }
-        for (ComponentConfiguration merged : applied) {
-            awaitUptake(merged.getPid(), merged.getConfigurationProperties(), submitted.get(merged.getPid()));
+        awaitApplied(applied, submitted);
+    }
+
+    void awaitApplied(List<ComponentConfiguration> applied, Map<String, Map<String, Object>> submitted) {
+        // One bounded wait per batch. An unavailable component must not turn
+        // a thousand-asset import into a thousand sequential timeouts.
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+        for (var merged : applied) {
+            if (System.nanoTime() - deadline >= 0 || Thread.currentThread().isInterrupted()) return;
+            awaitUptake(merged.getPid(), merged.getConfigurationProperties(), submitted.get(merged.getPid()), deadline);
         }
     }
 
@@ -1285,10 +1383,13 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     // 0.5-1 s; a read-modify-write inside the window reverted the submitted change). The writer now waits,
     // outside the service lock, until the component reports the submitted keys or for at most two seconds.
     void awaitUptake(String pid, Map<String, Object> merged, Map<String, Object> submitted) {
+        awaitUptake(pid, merged, submitted, System.nanoTime() + TimeUnit.SECONDS.toNanos(2));
+    }
+
+    private void awaitUptake(String pid, Map<String, Object> merged, Map<String, Object> submitted, long deadline) {
         if (submitted == null || merged == null || !servedByActivatedComponent(pid)) {
             return;
         }
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2000);
         do {
             try {
                 ComponentConfiguration view = selfView(pid);
@@ -1305,7 +1406,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 Thread.currentThread().interrupt();
                 return;
             }
-        } while (System.nanoTime() < deadline);
+        } while (System.nanoTime() - deadline < 0);
     }
 
     ComponentConfiguration selfView(String pid) throws KuraException {
@@ -1378,6 +1479,15 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 }
             }
         });
+    }
+
+    // An import has already merged and validated the complete self-owned
+    // view. A second overlay during snapshot construction would resurrect
+    // removed channel fields. The marker is never inferred from file data.
+    private static final class SelfReplacement extends ComponentConfigurationImpl {
+        SelfReplacement(String pid, Map<String, Object> properties) {
+            super(pid, null, properties);
+        }
     }
 
     private record ConfigurationUpdate(ComponentConfiguration source, Map<String, Object> properties)
@@ -1501,11 +1611,11 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             // Second argument in createFactoryConfiguration is a bundle location. If left null the new bundle location
             // will be bound to the location of the first bundle that registers a Managed Service Factory with a
             // corresponding PID
-            logger.info("Creating new configuration for factory pid {} and pid {}", factoryPid, pid);
+            logger.debug("Creating new configuration for factory pid {} and pid {}", factoryPid, pid);
             Configuration config = this.configurationAdmin.createFactoryConfiguration(factoryPid, null);
             String servicePid = config.getPid();
 
-            logger.info("Updating newly created configuration for pid {}", pid);
+            logger.debug("Updating newly created configuration for pid {}", pid);
 
             Map<String, Object> mergedProperties = new HashMap<>();
             if (properties != null) {
@@ -1625,9 +1735,11 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         withRollbackSources(prepared.sources(), 0, () -> {
             // Only a completely prepared rollback enters its mutation phase. Keep
             // the scope closed on every failure, including owner apply and Errors.
-            for (String pid : prepared.affected()) { this.revisionAdmissions.merge(pid, 1L, Long::sum); }
-            this.revisionUncertain.addAll(prepared.affected());
             try (var dispatch = beginDispatch("rollback", prepared.affected())) {
+                // A rejected preflight has not touched a configuration. A partial
+                // journal write is still fenced by the journal's pending intent.
+                for (String pid : prepared.affected()) { this.revisionAdmissions.merge(pid, 1L, Long::sum); }
+                this.revisionUncertain.addAll(prepared.affected());
                 this.externalConfigurations.apply(prepared.snapshots().values(), ChangeSource.SNAPSHOT_ROLLBACK);
                 List<Throwable> causes = new ArrayList<>();
                 Iterator<Entry<String, Configuration>> current = currentConfigs.entrySet().iterator();
@@ -1737,8 +1849,45 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         return getSnapshotsInternal();
     }
 
+    /**
+     * Reuse only the existing, immutable-by-ownership incremental checkpoint.
+     * Do not retain decrypted history or use this path for restore or rollback.
+     * A changed artifact, legacy file or older ID must go through the real decoder.
+     */
+    private boolean matchesCheckpoint(long sid) {
+        var current = this.snapshotHead;
+        if (current == null || fullInterval() <= 1) { return false; }
+        String directory = getSnapshotsDirectory();
+        try {
+            return directory != null && current.matches(Path.of(directory), sid);
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    @Override
+    public List<String> getSnapshotPids(long sid) throws KuraException {
+        synchronized (this) {
+            if (matchesCheckpoint(sid)) { return List.copyOf(this.snapshotHead.base().keySet()); }
+        }
+        return snapshotMembers(sid).stream().map(ComponentConfiguration::getPid).toList();
+    }
+
+    @Override
+    public Optional<ComponentConfiguration> getSnapshotComponent(long sid, String pid) throws KuraException {
+        java.util.Objects.requireNonNull(pid);
+        synchronized (this) {
+            if (matchesCheckpoint(sid)) { return Optional.ofNullable(this.snapshotHead.detached(pid, sid)); }
+        }
+        return snapshotMembers(sid).stream().filter(value -> pid.equals(value.getPid())).findFirst();
+    }
+
     @Override
     public List<ComponentConfiguration> getSnapshot(long sid) throws KuraException {
+        return snapshotMembers(sid);
+    }
+
+    private List<ComponentConfiguration> snapshotMembers(long sid) throws KuraException {
         List<ComponentConfiguration> returnConfigs = new ArrayList<>();
 
         XmlComponentConfigurations xmlConfigs = loadEncryptedSnapshotFileContent(sid);
@@ -1859,7 +2008,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             unregisterComponentConfiguration(pid);
             return;
         }
-        logger.info("Registering ConfigurableComponent - pid:{},servicePid:{},factoryPid:{} ....", pid, servicePid,
+        logger.debug("Registering ConfigurableComponent - pid:{},servicePid:{},factoryPid:{} ....", pid, servicePid,
                 factoryPid);
         if (factoryPid != null) {
             if (!this.factoryPidByPid.containsKey(pid)) {
@@ -1877,7 +2026,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
         this.servicePidByPid.put(pid, servicePid);
         this.allActivatedPids.add(pid);
-        logger.info("Registering ConfigurableComponent - {}....Done", pid);
+        logger.debug("Registering ConfigurableComponent - {}....Done", pid);
     }
 
     synchronized void registerNewFactoryComponentConfiguration(final String pid, final String servicePid,
@@ -1890,7 +2039,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, null,
                     "Error create factory configuration for component " + pid);
         }
-        logger.info("Registering New Factory ConfigurableComponent - {}....", pid);
+        logger.debug("Registering New Factory ConfigurableComponent - {}....", pid);
         if (this.servicePidByPid.containsKey(pid)) {
             logger.error("servicePid:{} is already created,PID is:{}", servicePid, pid);
         }
@@ -1910,7 +2059,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 logger.info("Error seeding updated configuration for pid: {}", pid);
             }
         }
-        logger.info("Registering New Factory ConfigurableComponent - {}....Done", pid);
+        logger.debug("Registering New Factory ConfigurableComponent - {}....Done", pid);
 
     }
 
@@ -1922,7 +2071,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         if (this.waittingForActivatedPids.contains(pid)) {
             this.waittingForActivatedPids.remove(pid);
         }
-        logger.info("Registering SelfConfiguringComponent - {}....", pid);
+        logger.debug("Registering SelfConfiguringComponent - {}....", pid);
         this.servicePidByPid.putIfAbsent(pid, servicePid);
 
         if (this.allActivatedPids.contains(pid)) {
@@ -1935,7 +2084,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         } else {
             this.activatedSelfConfigComponents.add(pid);
         }
-        logger.info("Registering SelfConfiguringComponent - {}....Done", pid);
+        logger.debug("Registering SelfConfiguringComponent - {}....Done", pid);
     }
 
     synchronized void unregisterComponentConfiguration(String pid) {
@@ -2091,10 +2240,10 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     private List<ComponentConfiguration> getComponentConfigurationsInternal(Set<String> pids) throws KuraException {
         try (ProviderConfigurationReads.Budget ignored = this.providerReads.budget()) {
             List<ComponentConfiguration> configs = new ArrayList<>();
-
+            Map<String, List<ServiceReference<?>>> registrations = indexProviders(pids);
             for (String pid : pids) {
                 try {
-                    ComponentConfiguration cc = getComponentConfigurationInternal(pid);
+                    ComponentConfiguration cc = getComponentConfigurationInternal(pid, registrations.get(pid));
                     if (cc != null) {
                         configs.add(cc);
                     } else {
@@ -2110,8 +2259,35 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
     }
 
+    // Build one operation-local index. Do not cache provider values or hold service objects across reads.
+    private Map<String, List<ServiceReference<?>>> indexProviders(Set<String> pids) {
+        if (pids.size() < 2 || this.ctx == null || this.activatedSelfConfigComponents.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<ServiceReference<?>>> index = new HashMap<>();
+        try {
+            ServiceReference<?>[] refs = this.ctx.getBundleContext()
+                    .getServiceReferences((String) null, "(" + KURA_SERVICE_PID + "=*)");
+            if (refs != null) {
+                for (ServiceReference<?> ref : refs) {
+                    if (ref.getProperty(KURA_SERVICE_PID) instanceof String pid && pids.contains(pid)) {
+                        index.computeIfAbsent(pid, key -> new ArrayList<>()).add(ref);
+                    }
+                }
+            }
+        } catch (InvalidSyntaxException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return index;
+    }
+
     // returns configurations with encrypted passwords
     private ComponentConfiguration getComponentConfigurationInternal(String pid) throws KuraException {
+        return getComponentConfigurationInternal(pid, null);
+    }
+
+    private ComponentConfiguration getComponentConfigurationInternal(String pid, List<ServiceReference<?>> refs)
+            throws KuraException {
         if (this.externalConfigurations.owns(pid)) {
             return this.externalConfigurations.confirmed(pid);
         }
@@ -2119,7 +2295,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         if (!this.activatedSelfConfigComponents.contains(pid)) {
             cc = getConfigurableComponentConfiguration(pid);
         } else {
-            cc = getSelfConfiguringComponentConfiguration(pid);
+            cc = getSelfConfiguringComponentConfiguration(pid, refs);
         }
         return cc;
     }
@@ -2209,6 +2385,15 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         if (ids == null || ids.isEmpty()) {
             return;
         }
+        // A partial conversion would invalidate hashes of still-referenced XML
+        // checkpoints. Refuse before replacing even the first historical file.
+        Path directory = Path.of(getSnapshotsDirectory());
+        for (long id : ids) {
+            if (Files.exists(SnapshotDelta.path(directory, id), LinkOption.NOFOLLOW_LINKS)) {
+                throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR,
+                        "Archive the delta history with its XML checkpoints before enabling encryption");
+            }
+        }
         // Publish the newest snapshot last. Until then startup will re-enter conversion.
         SortedSet<Long> ordered = new TreeSet<>(ids);
         for (long id : ordered) {
@@ -2273,7 +2458,10 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             Map<String, Object> original = current.getConfigurationProperties();
             Map<String, Object> values = original == null ? null : new HashMap<>(original);
             boolean logical = passwordValuesAreLogical(current.getPid(), current);
-            if (values != null) {
+            if (values != null && !encryptedKeys.containsKey(current.getPid())) {
+                // No submitted ciphertext on this PID. Decode the detached map once, without a second copy.
+                if (!logical) { decryptConfigurationProperties(values); }
+            } else if (values != null) {
                 Map<String, Object> stored = new HashMap<>();
                 Map<String, Object> decodedUpdates = new HashMap<>();
                 for (Entry<String, Object> entry : values.entrySet()) {
@@ -2312,8 +2500,12 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
             }
         }
 
-        // Write snapshot
-        writeSnapshot(sid, conf);
+        // Explicit snapshots and rollbacks are always standalone checkpoints.
+        if (encryptedUpdates.isEmpty() || !this.pendingDeletePids.isEmpty()
+                || !writeDelta(sid, snapshotIDs, conf)) {
+            // These property maps are owned only by this save. Mutable values still need freezing.
+            this.snapshotHead = publishSnapshot(sid, conf, true);
+        }
 
         this.pendingDeletePids.clear();
 
@@ -2322,12 +2514,38 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         return sid;
     }
 
-    private void writeSnapshot(long sid, XmlComponentConfigurations conf) throws KuraException {
-        File fSnapshot = getSnapshotFile(sid);
-        if (fSnapshot == null) {
-            throw new KuraException(KuraErrorCode.CONFIGURATION_SNAPSHOT_NOT_FOUND);
-        }
+    private boolean encryptedSnapshots() {
+        return this.systemService == null || this.systemService.getProperties() == null
+                || Boolean.parseBoolean(this.systemService.getProperties().getProperty("kura.snapshots.encrypt", "true"));
+    }
 
+    private int fullInterval() {
+        if (ControlledRecovery.requested() || encryptedSnapshots()) { return 1; }
+        return SnapshotDelta.interval(this.systemService.getProperties().getProperty("kura.snapshots.full.interval"));
+    }
+
+    private boolean writeDelta(long sid, SortedSet<Long> ids, XmlComponentConfigurations full) throws KuraException {
+        var head = this.snapshotHead;
+        if (head == null || ids == null || ids.isEmpty() || ids.last() != head.id()) { return false; }
+        Path directory = Path.of(getSnapshotsDirectory());
+        try {
+            var delta = head.prepare(sid, fullInterval(), full, this::marshal);
+            if (delta == null) { return false; }
+            head.verify(directory);
+            publish(SnapshotDelta.path(directory, sid), out -> out.write(delta.bytes()));
+            this.snapshotHead = delta.next();
+            return true;
+        } catch (IOException e) {
+            throw new KuraIOException(e);
+        }
+    }
+
+    @FunctionalInterface
+    private interface SnapshotWriter {
+        void write(OutputStream out) throws KuraException, IOException;
+    }
+
+    private SnapshotDelta.Head writeSnapshot(long sid, XmlComponentConfigurations conf) throws KuraException {
         List<ComponentConfiguration> configImpls = new ArrayList<>();
         for (ComponentConfiguration config : conf.getConfigurations()) {
             configImpls.add(new ComponentConfigurationImpl(config.getPid(), null, config.getConfigurationProperties()));
@@ -2335,9 +2553,35 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         XmlComponentConfigurations xmlConfigs = new XmlComponentConfigurations();
         xmlConfigs.setConfigurations(configImpls);
         xmlConfigs.setPasswordEncoding(conf.getPasswordEncoding());
-        boolean encrypt = this.systemService == null || this.systemService.getProperties() == null
-                || Boolean.parseBoolean(this.systemService.getProperties().getProperty("kura.snapshots.encrypt", "true"));
-        Path snapshot = fSnapshot.toPath().toAbsolutePath();
+        return publishSnapshot(sid, xmlConfigs, false);
+    }
+
+    private SnapshotDelta.Head publishSnapshot(long sid, XmlComponentConfigurations xmlConfigs, boolean detached)
+            throws KuraException {
+        File fSnapshot = getSnapshotFile(sid);
+        if (fSnapshot == null) {
+            throw new KuraException(KuraErrorCode.CONFIGURATION_SNAPSHOT_NOT_FOUND);
+        }
+
+        boolean encrypt = encryptedSnapshots();
+        SnapshotDelta.Checkpoint checkpoint = !encrypt && fullInterval() > 1
+                ? new SnapshotDelta.Checkpoint(xmlConfigs, detached) : null;
+        publish(fSnapshot.toPath(), raw -> {
+            if (encrypt) {
+                try (OutputStream ciphertext = this.cryptoService.aesEncryptingStream(raw)) {
+                    marshal(ciphertext, xmlConfigs);
+                }
+            } else if (checkpoint != null) {
+                checkpoint.write(raw, xmlConfigs, this::marshal);
+            } else {
+                marshal(raw, xmlConfigs);
+            }
+        });
+        return checkpoint == null ? null : checkpoint.published(sid);
+    }
+
+    private void publish(Path target, SnapshotWriter writer) throws KuraException {
+        Path snapshot = target.toAbsolutePath();
         Path directory = snapshot.getParent();
         boolean posix = directory.getFileSystem().supportedFileAttributeViews().contains("posix");
         try {
@@ -2350,13 +2594,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     : Files.createTempFile(directory, ".snapshot-", ".part");
             try {
                 try (OutputStream raw = Files.newOutputStream(staging)) {
-                    if (encrypt) {
-                        try (OutputStream ciphertext = this.cryptoService.aesEncryptingStream(raw)) {
-                            marshal(ciphertext, xmlConfigs);
-                        }
-                    } else {
-                        marshal(raw, xmlConfigs);
-                    }
+                    writer.write(raw);
                 }
                 try (FileChannel file = FileChannel.open(staging, StandardOpenOption.WRITE)) {
                     file.force(true);
@@ -2400,11 +2638,20 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     private record SelfConfigurationRead(ComponentConfiguration configuration, boolean invalid, boolean fromSelfProvider) { }
 
     private ComponentConfiguration getSelfConfiguringComponentConfiguration(String pid) throws KuraException {
+        return getSelfConfiguringComponentConfiguration(pid, null);
+    }
+
+    private ComponentConfiguration getSelfConfiguringComponentConfiguration(String pid,
+            List<ServiceReference<?>> indexed) throws KuraException {
         ComponentConfiguration current = null;
         ComponentConfiguration fallback = null;
         try {
             BundleContext bundles = this.ctx.getBundleContext();
-            ServiceReference<?>[] refs = bundles.getServiceReferences((String) null, "(" + KURA_SERVICE_PID + "=" + pid + ")");
+            // Re-query a miss or a registration that disappeared or moved since the bulk lookup.
+            ServiceReference<?>[] refs = indexed != null && indexed.stream().allMatch(ref ->
+                    ref.getBundle() != null && pid.equals(ref.getProperty(KURA_SERVICE_PID)))
+                    ? indexed.toArray(ServiceReference<?>[]::new)
+                    : bundles.getServiceReferences((String) null, "(" + KURA_SERVICE_PID + "=" + pid + ")");
             if (refs != null) {
                 for (ServiceReference<?> ref : refs) {
                     if (!pid.equals(ref.getProperty(KURA_SERVICE_PID))) { continue; }
@@ -2549,8 +2796,10 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 for (File file : files) {
                     Matcher m = SNAPSHOT_FILENAME_PATTERN.matcher(file.getName());
                     if (m.matches()) {
-                        if (file.length() > 0) {
-                            ids.add(Long.parseLong(m.group(1)));
+                        if (file.length() > 0 || "delta".equals(m.group(2))) {
+                            if (!ids.add(Long.parseLong(m.group(1)))) {
+                                throw new IllegalStateException("Multiple files for the same snapshot ID");
+                            }
                         } else {
                             if (ControlledRecovery.requested()) {
                                 throw new IllegalStateException("Guarded startup retains empty snapshot evidence");
@@ -2588,44 +2837,44 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     }
 
     private void garbageCollectionOldSnapshots() {
-        // get the current snapshots and compared with the maximum number we
-        // need to keep
-        TreeSet<Long> sids = getSnapshotsInternal();
-
-        int currCount = sids.size();
-        int maxCount = Math.max(2, this.systemService.getKuraSnapshotsCount());
-        // Keep the newest snapshot even when an older file cannot be removed.
-        sids.pollLast();
-        while (currCount > maxCount && !sids.isEmpty()) { // stop if count reached or no more snapshots remain
-
-            // preserve snapshot ID 0 as this will be considered the seeding
-            // one.
-            long sid = sids.pollFirst();
-            File fSnapshot = getSnapshotFile(sid);
-            if (sid == 0 || fSnapshot == null) {
-                continue;
-            }
-
-            Path fSnapshotPath = fSnapshot.toPath();
+        TreeSet<Long> ids = getSnapshotsInternal();
+        int limit = Math.max(2, this.systemService.getKuraSnapshotsCount());
+        if (ids.size() <= limit) { return; }
+        Path directory = Path.of(getSnapshotsDirectory());
+        Set<Long> protectedBases = new HashSet<>();
+        // Remove obsolete overlays first. A retained overlay may pin one extra
+        // checkpoint beyond the logical history limit, including with count=2.
+        int slots = limit - (ids.contains(0L) ? 1 : 0);
+        Set<Long> keep = ids.descendingSet().stream().limit(slots).collect(Collectors.toSet());
+        for (long sid : ids) {
+            Path delta = SnapshotDelta.path(directory, sid);
+            if (!Files.exists(delta, LinkOption.NOFOLLOW_LINKS)) { continue; }
             try {
-                if (Files.deleteIfExists(fSnapshotPath)) {
-                    logger.info("Snapshots Garbage Collector. Deleted {}", fSnapshotPath);
-                    currCount--;
-                }
+                if (!keep.contains(sid) && Files.deleteIfExists(delta)) { continue; }
+                protectedBases.add(SnapshotDelta.read(directory, sid).baseId());
             } catch (IOException e) {
-                logger.warn("Snapshots Garbage Collector. Deletion failed for {}", fSnapshotPath, e);
+                logger.warn("Retaining XML checkpoints: cannot inspect or remove {}", delta, e);
+                return;
+            }
+        }
+        for (long sid : ids) {
+            if (sid == 0 || keep.contains(sid) || protectedBases.contains(sid)) { continue; }
+            try {
+                Files.deleteIfExists(getSnapshotFile(sid).toPath());
+            } catch (IOException e) {
+                logger.warn("Snapshots Garbage Collector. Deletion failed for {}", sid, e);
             }
         }
     }
 
     private void loadLatestSnapshotInConfigAdmin() throws KuraException {
-        //
-        // save away initial configuration
+        long started = System.nanoTime();
         Optional<List<ComponentConfiguration>> controlled = ControlledRecovery.configurations();
         List<ComponentConfiguration> configs = controlled.isPresent() ? controlled.get() : buildCurrentConfiguration(null, false);
         if (configs == null) {
             return;
         }
+        long loaded = System.nanoTime();
         boolean guardedNormal = ControlledRecovery.evidence().map(ControlledRecovery.Evidence::normalLoad).orElse(false);
         Map<String,Map<String,Object>> normalCm = guardedNormal
                 ? StartupPasswordConvergence.capture(this.configurationAdmin) : Map.of();
@@ -2638,8 +2887,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 Map<String, Object> stored = guardedNormal
                         ? StartupPasswordConvergence.preserve(configuration.getConfigurationProperties(),
                                 normalCm.get(configuration.getPid()), this.cryptoService)
-                        : RollbackConvergence.prepare(configuration.getConfigurationProperties(),
-                                Map.of(), Set.of(), this.cryptoService).stored();
+                        : RollbackConvergence.startupProperties(configuration.getConfigurationProperties(), this.cryptoService);
                 storedConfigs.add(new ComponentConfigurationImpl(configuration.getPid(), null, stored));
             } else { storedConfigs.add(configuration); }
         }
@@ -2650,6 +2898,18 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         } catch (IOException | InvalidSyntaxException e) {
             throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e);
         }
+        // Preserve first-match lookup without scanning all CM dictionaries for every factory.
+        record FactoryKey(String factory, String pid) { }
+        Map<FactoryKey, Configuration> factories = new HashMap<>();
+        if (persistedFactoryConfigs != null) {
+            for (Configuration candidate : persistedFactoryConfigs) {
+                Dictionary<String, Object> props = candidate.getProperties();
+                if (props != null && props.get(KURA_SERVICE_PID) instanceof String pid) {
+                    factories.putIfAbsent(new FactoryKey(candidate.getFactoryPid(), pid), candidate);
+                }
+            }
+        }
+        long prepared = System.nanoTime();
         for (ComponentConfiguration config : configs) {
             if (config != null) {
                 if (this.externalConfigurations.owns(config.getPid())) {
@@ -2662,20 +2922,10 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
                     if (factoryPid != null) {
                         String pid = config.getPid();
-                        Configuration persisted = null;
-                        if (persistedFactoryConfigs != null) {
-                            for (Configuration candidate : persistedFactoryConfigs) {
-                                Dictionary<String, Object> candidateProps = candidate.getProperties();
-                                if (factoryPid.equals(candidate.getFactoryPid()) && candidateProps != null
-                                        && pid.equals(candidateProps.get(KURA_SERVICE_PID))) {
-                                    persisted = candidate;
-                                    break;
-                                }
-                            }
-                        }
+                        Configuration persisted = factories.get(new FactoryKey(factoryPid, pid));
                         try {
                             if (persisted == null) {
-                                logger.info("Creating configuration with pid: {} and factory pid: {}", pid, factoryPid);
+                                logger.debug("Creating configuration with pid: {} and factory pid: {}", pid, factoryPid);
                                 createFactoryConfigurationInternal(factoryPid, pid, props, false);
                             } else {
                                 Map<String, Object> restoredProperties = new HashMap<>(props);
@@ -2722,9 +2972,16 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 }
             }
         }
+        logger.info("Snapshot replay: {} configurations, load {} ms, prepare {} ms, apply {} ms", configs.size(),
+                TimeUnit.NANOSECONDS.toMillis(loaded - started), TimeUnit.NANOSECONDS.toMillis(prepared - loaded),
+                TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - prepared));
     }
 
     private List<ComponentConfiguration> loadLatestSnapshotConfigurations() throws KuraException {
+        return loadLatestSnapshotConfigurations(Set.of());
+    }
+
+    private List<ComponentConfiguration> loadLatestSnapshotConfigurations(Set<String> present) throws KuraException {
         Optional<List<ComponentConfiguration>> controlled = ControlledRecovery.configurations();
         if (controlled.isPresent()) { return controlled.get(); }
 
@@ -2744,19 +3001,35 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
         List<ComponentConfiguration> configs = null;
         try {
-            XmlComponentConfigurations xmlConfigs = loadEncryptedSnapshotFileContent(lastestID);
+            boolean incremental = fullInterval() > 1;
+            if (incremental) {
+                Path directory = Path.of(getSnapshotsDirectory());
+                if (this.snapshotHead != null && this.snapshotHead.id() == lastestID) {
+                    this.snapshotHead.verify(directory);
+                    return this.snapshotHead.excluding(present).getConfigurations();
+                }
+                this.snapshotHead = null;
+                if (Files.exists(SnapshotDelta.path(directory, lastestID), LinkOption.NOFOLLOW_LINKS)) {
+                    this.snapshotHead = readDelta(directory, lastestID);
+                    return this.snapshotHead.excluding(present).getConfigurations();
+                }
+            }
+            SnapshotDelta.Decoded decoded = incremental
+                    ? SnapshotDelta.decode(getSnapshotFile(lastestID).toPath(), this.xmlUnmarshaller) : null;
+            XmlComponentConfigurations xmlConfigs = decoded == null
+                    ? loadEncryptedSnapshotFileContent(lastestID) : decoded.configurations();
             if (xmlConfigs != null) {
                 configs = logicalSnapshotConfigurations(xmlConfigs);
+                if (decoded != null && xmlConfigs.hasLogicalPasswords()) {
+                    this.snapshotHead = SnapshotDelta.checkpoint(lastestID, decoded.hash(), xmlConfigs);
+                }
             }
         } catch (Exception e) {
             if (ControlledRecovery.requested()) {
                 throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR,
                         "Guarded normal startup cannot rename, encrypt or fall back from the admitted snapshot");
             }
-            Boolean isEncrypt = Boolean
-                    .valueOf(this.systemService == null || this.systemService.getProperties() == null ? "true"
-                            : this.systemService.getProperties().getProperty("kura.snapshots.encrypt", "true"));
-            if (isEncrypt != null && !isEncrypt) {
+            if (!encryptedSnapshots()) {
                 if (e instanceof KuraException && ((KuraException) e).getCode() == KuraErrorCode.DECODER_ERROR) {
                     logger.error("error snapshot config file, id:{}. rename to .bad", lastestID, e);
                     renameSnapshotToBad(lastestID);
@@ -2826,26 +3099,43 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
     }
 
-    private void deleteSnapshotId(long snapshotID) throws KuraException {
-        String configDir = getSnapshotsDirectory();
-
-        if (configDir == null) {
-            throw new KuraException(KuraErrorCode.CONFIGURATION_SNAPSHOT_NOT_FOUND,
-                    configDir != null ? configDir : "null");
+    private SnapshotDelta.Head readDelta(Path directory, long id) throws KuraException {
+        // Never reinterpret a corrupt delta as a full XML document, or roll back
+        // a previously committed update because its checkpoint is unavailable.
+        if (encryptedSnapshots() || ControlledRecovery.requested()) {
+            throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR,
+                    "A standalone XML checkpoint is required before changing snapshot encryption or recovery mode");
         }
-
-        StringBuilder sbSnapshot = new StringBuilder(configDir);
-        sbSnapshot.append(File.separator).append("snapshot_").append(snapshotID).append(".xml");
-
-        String snapshot = sbSnapshot.toString();
         try {
-            Files.deleteIfExists(new File(snapshot).toPath());
-        } catch (IOException e) {
-
+            var frame = SnapshotDelta.read(directory, id);
+            Path base = getSnapshotFile(frame.baseId()).toPath();
+            byte[] hash = SnapshotDelta.hash(base);
+            if (!java.security.MessageDigest.isEqual(hash, frame.baseHash())) {
+                throw new IOException("Delta checkpoint checksum mismatch");
+            }
+            var decoded = SnapshotDelta.decode(base, this.xmlUnmarshaller);
+            if (!java.security.MessageDigest.isEqual(hash, decoded.hash())) {
+                throw new IOException("Delta checkpoint changed during decoding");
+            }
+            var checkpoint = SnapshotDelta.checkpoint(frame.baseId(), hash, decoded.configurations());
+            if (checkpoint == null) { throw new IOException("Unsupported delta checkpoint"); }
+            var changes = unmarshal(frame.payload(), XmlComponentConfigurations.class);
+            return checkpoint.apply(id, frame, changes);
+        } catch (IOException | KuraException e) {
+            throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e, "Cannot recover delta " + id);
         }
     }
 
     XmlComponentConfigurations loadEncryptedSnapshotFileContent(long snapshotID) throws KuraException {
+        String directory = getSnapshotsDirectory();
+        if (directory != null && Files.exists(SnapshotDelta.path(Path.of(directory), snapshotID),
+                LinkOption.NOFOLLOW_LINKS)) {
+            return readDelta(Path.of(directory), snapshotID).excluding(Set.of());
+        }
+        return readFullSnapshot(snapshotID);
+    }
+
+    private XmlComponentConfigurations readFullSnapshot(long snapshotID) throws KuraException {
         String configDir = getSnapshotsDirectory();
 
         if (configDir == null) {
@@ -2857,10 +3147,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         sbSnapshot.append(File.separator).append("snapshot_").append(snapshotID).append(".xml");
 
         String snapshot = sbSnapshot.toString();
-        Boolean isEncrypt = Boolean
-                .valueOf(this.systemService == null || this.systemService.getProperties() == null ? "true"
-                        : this.systemService.getProperties().getProperty("kura.snapshots.encrypt", "true"));
-        if (isEncrypt != null && !isEncrypt) {
+        if (!encryptedSnapshots()) {
             XmlComponentConfigurations xmlConfigs = null;
 
             try (FileInputStream snapInputStream = new FileInputStream(snapshot)) {
@@ -3125,7 +3412,9 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                     for (ComponentConfiguration configToUpdate : configsToUpdate) {
                         if (configToUpdate.getPid().equals(pid)) {
                             Map<String, Object> props = new HashMap<>();
-                            if (currentConfig.getConfigurationProperties() != null) {
+                            boolean replacing = configToUpdate instanceof ConfigurationUpdate encrypted
+                                    && encrypted.source() instanceof SelfReplacement;
+                            if (!replacing && currentConfig.getConfigurationProperties() != null) {
                                 props.putAll(currentConfig.getConfigurationProperties());
                             }
                             if (configToUpdate.getConfigurationProperties() != null) {
@@ -3145,23 +3434,12 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
         // complete the returned configurations adding the snapshot configurations
         // of those components not yet in the list.
-        List<ComponentConfiguration> snapshotConfigs = loadLatestSnapshotConfigurations();
+        Set<String> present = result.stream().map(ComponentConfiguration::getPid).collect(Collectors.toSet());
+        List<ComponentConfiguration> snapshotConfigs = loadLatestSnapshotConfigurations(present);
         if (snapshotConfigs != null) {
             for (ComponentConfiguration snapshotConfig : snapshotConfigs) {
-                if (!includeExternal && this.externalConfigurations.owns(snapshotConfig.getPid())) {
-                    continue;
-                }
-                boolean found = false;
-                for (ComponentConfiguration config : result) {
-                    if (config.getPid().equals(snapshotConfig.getPid())) {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    // Add old configurations (or not yet tracked ones) present
-                    result.add(snapshotConfig);
-                }
+                if (!includeExternal && this.externalConfigurations.owns(snapshotConfig.getPid())) { continue; }
+                if (present.add(snapshotConfig.getPid())) { result.add(snapshotConfig); }
             }
         }
 

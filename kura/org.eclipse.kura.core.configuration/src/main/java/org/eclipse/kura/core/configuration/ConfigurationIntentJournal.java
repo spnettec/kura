@@ -14,6 +14,15 @@ import org.eclipse.kura.*;
 
 /** Value-free, append-only dispatch decisions. Unfinished intents never authorize replay. */
 final class ConfigurationIntentJournal implements AutoCloseable {
+    // A rollback covers the union of the saved and live configuration (including
+    // deletions). The offline snapshot validator admits 4096 components per image.
+    // Keep one complete intent, the existing record byte cap and the plan scope limit.
+    private static final int MAX_ROLLBACK_SCOPE = 2 * 4096;
+    private static boolean validScopeSize(String kind, int size) {
+        if ("import".equals(kind)) return size > 0 && size <= RecordedConfigurationPlan.IMPORT_LIMIT;
+        return "rollback".equals(kind) ? size >= 0 && size <= MAX_ROLLBACK_SCOPE : size > 0 && size <= 1024;
+    }
+
     private static final int MAGIC = 0x4b434931, LIMIT = 1 << 20, MAX_RECORDS = 1_000_000;
     private final Path directory;
     private final FileChannel lockChannel;
@@ -69,10 +78,10 @@ final class ConfigurationIntentJournal implements AutoCloseable {
                     if (input.readInt() != MAGIC || !input.readUTF().equals(id)) throw new IOException("invalid journal header");
                     String kind = input.readUTF();
                     if (name.endsWith(".intent")) {
-                        if (!Set.of("single", "batch", "plan", "rollback").contains(kind)) throw new IOException("invalid operation");
+                        if (!Set.of("single", "batch", "plan", "import", "rollback").contains(kind)) throw new IOException("invalid operation");
                         String previousCompletion = input.readUTF();
                         if (!previousCompletion.isEmpty() && !previousCompletion.matches("complete-[0-9a-f-]{36}")) throw new IOException("invalid prior completion");
-                        int size = input.readInt(); if (size < 0 || size > 1024 || size == 0 && !kind.equals("rollback")) throw new IOException("invalid scope");
+                        int size = input.readInt(); if (!validScopeSize(kind, size)) throw new IOException("invalid scope");
                         Set<String> pids = new HashSet<>();
                         for (int i = 0; i < size; i++) { String pid = input.readUTF(); validatePid(pid); if (!pids.add(pid)) throw new IOException("duplicate scope"); }
                         this.pending.put(id, new Pending(digest(bytes), previousCompletion));
@@ -209,10 +218,10 @@ final class ConfigurationIntentJournal implements AutoCloseable {
     synchronized Ticket begin(String kind, Set<String> pids) throws KuraException {
         if (this.clientOperation == null) requireOrdinaryWrite();
         else if (this.clientOperation.thread != Thread.currentThread() || this.clientOperation.entryPermit
-                || this.clientOperation.intentAttempted || !kind.equals("plan")
+                || this.clientOperation.intentAttempted || !kind.equals(this.clientOperation.request.kind())
                 || !pids.equals(this.clientOperation.request.scope()) || !this.pending.isEmpty()) throw failure(null);
-        if (this.dispatchThread != null || !Set.of("single", "batch", "plan", "rollback").contains(kind)
-                || pids.isEmpty() && !kind.equals("rollback") || pids.size() > 1024) throw failure(null);
+        if (this.dispatchThread != null || !Set.of("single", "batch", "plan", "import", "rollback").contains(kind)
+                || !validScopeSize(kind, pids.size())) throw failure(null);
         String id = this.clientOperation == null ? UUID.randomUUID().toString()
                 : ConfigurationOperationStore.uuid(this.clientOperation.request.id());
         if (this.clientOperation != null) this.clientOperation.intentAttempted = true;
@@ -222,7 +231,12 @@ final class ConfigurationIntentJournal implements AutoCloseable {
                 output.writeInt(MAGIC); output.writeUTF(id); output.writeUTF(kind);
                 output.writeUTF(ControlledRecovery.completionEvidence().map(ControlledRecovery.CompletionEvidence::completionId).orElse(""));
                 output.writeInt(pids.size());
-                for (String pid : new TreeSet<>(pids)) { validatePid(pid); output.writeUTF(pid); }
+                for (String pid : new TreeSet<>(pids)) {
+                    validatePid(pid);
+                    output.writeUTF(pid);
+                    // Reject an oversized scope *before* reserving a pending intent.
+                    if (bytes.size() > LIMIT) throw new IOException("journal record too large");
+                }
             }
             byte[] record = bytes.toByteArray();
             // Keep the in-memory gate even if a partial record or directory fsync fails.

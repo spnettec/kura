@@ -7,6 +7,7 @@ package org.eclipse.kura.core.configuration;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.eclipse.kura.KuraErrorCode;
@@ -73,6 +74,38 @@ class SelfConfiguringUptakeWaitTest {
         service.awaitUptake("self.pid", Map.of("port", 8080), Map.of("port", 8080));
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         assertTrue(elapsedMs >= 1900 && elapsedMs < 3500, "bounded wait: " + elapsedMs);
+    }
+
+    @Test
+    void aBulkImportHasOneWaitBudgetForAllMissingUpdates() {
+        var service = new Fixture();
+        service.never = true;
+        Map<String,Object> expected = Map.of("port", 8080);
+        var item = new ComponentConfigurationImpl("self.pid", null, expected);
+        long start = System.nanoTime();
+        service.awaitApplied(java.util.Collections.nCopies(3, item), Map.of("self.pid", expected));
+        long elapsed = (System.nanoTime() - start) / 1_000_000;
+        assertTrue(elapsed >= 1900 && elapsed < 3500, "batch wait " + elapsed);
+    }
+
+    @Test
+    void bothPublicAuditEntrypointsReleaseTheMonitorBeforeWaiting() throws Exception {
+        class Audited extends ConfigurationServiceAuditFacade {
+            int completions;
+            @Override public java.util.Set<Long> getSnapshots() { return java.util.Set.of(); }
+            @Override void requireDefinitions(List<ComponentConfiguration> updates) {
+                assertTrue(Thread.holdsLock(this));
+            }
+            @Override public List<ComponentConfiguration> getComponentConfigurations() { return List.of(); }
+            @Override void awaitApplied(List<ComponentConfiguration> applied, Map<String, Map<String, Object>> changes) {
+                assertTrue(!Thread.holdsLock(this), "callbacks must be able to re-enter");
+                completions++;
+            }
+        }
+        var audited = new Audited();
+        audited.updateConfigurations(List.of());
+        audited.updateConfigurations(List.of(), false);
+        assertTrue(audited.completions == 2);
     }
 
     @Test

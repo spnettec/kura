@@ -26,6 +26,19 @@ final class RollbackConvergence {
     private RollbackConvergence(Map<String,Object> required, Map<String,Object> optional, Map<String,Object> snapshot) {
         this.required=required; this.optional=optional; this.snapshot=snapshot;
     }
+    // Startup only needs the detached CM dictionary, not three additional
+    // maps for later rollback confirmation. Validate before the first CM write.
+    static Map<String, Object> startupProperties(Map<String, Object> logical, CryptoService crypto)
+            throws KuraException {
+        Map<String, Object> stored = HashMap.newHashMap(logical.size());
+        for (var entry : logical.entrySet()) {
+            Object value = entry.getValue();
+            stored.put(key(entry.getKey()), secret(value) ? passwordShape(value, p -> encrypt(p, crypto)) : copy(value));
+        }
+        CollectionsUtil.mapToDictionary(stored);
+        return stored;
+    }
+
     static Prepared prepare(Map<String,Object> original, Map<String,Object> defaults,
             Set<String> passwordNames, CryptoService crypto) throws KuraException {
         Map<String,Object> stored=new HashMap<>(), required=new HashMap<>(), optional=new HashMap<>();

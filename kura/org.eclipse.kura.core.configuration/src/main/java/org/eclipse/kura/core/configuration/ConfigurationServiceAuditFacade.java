@@ -49,6 +49,14 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
                 deletions, revisions, guard));
     }
 
+    @Override
+    public synchronized void applySnapshotImportIfUnchanged(String operationId, long expectedLatest,
+            List<ComponentConfiguration> updates, List<Creation> creations, Map<String, String> revisions,
+            Map<String, Set<String>> removals) throws KuraException {
+        auditRecordedPlan(operationId, () -> super.applySnapshotImportIfUnchanged(operationId,
+                expectedLatest, updates, creations, revisions, removals));
+    }
+
     private void auditRecordedPlan(String operationId, FallibleTask<KuraException> apply) throws KuraException {
         try {
             ConfigurationOperationStore.uuid(operationId);
@@ -121,17 +129,27 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
     }
 
     @Override
-    public synchronized void updateConfigurations(List<ComponentConfiguration> configs) throws KuraException {
+    public void updateConfigurations(List<ComponentConfiguration> configs) throws KuraException {
         audit(() -> super.updateConfigurations(configs), "Update configurations: " + formatConfigurationPids(configs));
         postConfigurationChangedEvent(formatConfigurationPids(configs));
     }
 
     @Override
-    public synchronized void updateConfigurations(List<ComponentConfiguration> configs, boolean takeSnapshot)
+    public void updateConfigurations(List<ComponentConfiguration> configs, boolean takeSnapshot)
             throws KuraException {
         audit(() -> super.updateConfigurations(configs, takeSnapshot),
                 "Update configurations: " + formatConfigurationPids(configs));
         postConfigurationChangedEvent(formatConfigurationPids(configs));
+    }
+
+    @Override
+    public List<String> getSnapshotPids(long sid) throws KuraException {
+        return audit(() -> super.getSnapshotPids(sid), "Get snapshot directory: " + sid);
+    }
+
+    @Override
+    public Optional<ComponentConfiguration> getSnapshotComponent(long sid, String pid) throws KuraException {
+        return audit(() -> super.getSnapshotComponent(sid, pid), "Get snapshot member: " + sid);
     }
 
     @Override
@@ -180,7 +198,8 @@ public class ConfigurationServiceAuditFacade extends ConfigurationServiceImpl {
     }
 
     private String formatConfigurationPids(final List<ComponentConfiguration> configs) {
-        return configs.stream().map(ComponentConfiguration::getPid).reduce("", (a, b) -> a + " " + b);
+        return configs.stream().map(ComponentConfiguration::getPid)
+                .collect(java.util.stream.Collectors.joining(" "));
     }
 
     private interface FallibleSupplier<T, E extends Throwable> {

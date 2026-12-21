@@ -59,6 +59,45 @@ class ConfigurationIntentJournalTest {
         Path link = root.resolve("linked"); Files.createSymbolicLink(link, directory());
         assertThrows(KuraException.class, () -> ConfigurationIntentJournal.open(link));
     }
+    private static Set<String> scope(int count, String prefix) {
+        return java.util.stream.IntStream.range(0, count).mapToObj(i -> prefix + i)
+                .collect(java.util.stream.Collectors.toSet());
+    }
+
+    @Test void largeRollbackIsOneDurableScopeWithoutRelaxingOrdinaryWrites() throws Exception {
+        try (var journal = ConfigurationIntentJournal.open(directory())) {
+            var tooMany = scope(1025, "fixture.");
+            for (String kind : List.of("single", "batch", "plan")) {
+                assertThrows(KuraException.class, () -> journal.begin(kind, tooMany));
+            }
+            for (int count : new int[] {1024, 1025, 1266, 8192}) {
+                try (var ticket = journal.begin("rollback", scope(count, "fixture."))) { ticket.complete(); }
+            }
+        }
+        try (var journal = ConfigurationIntentJournal.open(directory())) {
+            journal.requireStartup();
+            journal.requireOrdinaryWrite();
+            try (var paths = Files.list(directory())) {
+                assertEquals(4, paths.filter(p -> p.toString().endsWith(".intent")).count());
+            }
+            try (var ticket = journal.begin("rollback", scope(1266, "fixture."))) { /* simulated crash */ }
+        }
+        try (var journal = ConfigurationIntentJournal.open(directory())) {
+            assertThrows(KuraException.class, journal::requireStartup);
+            assertThrows(KuraException.class, journal::requireOrdinaryWrite);
+        }
+    }
+
+    @Test void rejectedLargeScopeCannotPoisonLaterReadsOrReserveAPhantomIntent() throws Exception {
+        try (var journal = ConfigurationIntentJournal.open(directory())) {
+            assertThrows(KuraException.class, () -> journal.begin("rollback", scope(8193, "x.")));
+            assertThrows(KuraException.class, () -> journal.begin("rollback", scope(4096, "x".repeat(500))));
+            assertFalse(journal.revisionsBlocked());
+            try (var paths = Files.list(directory())) { assertTrue(paths.noneMatch(p -> p.toString().endsWith(".intent"))); }
+            try (var ticket = journal.begin("rollback", Set.of("fixture.ok"))) { ticket.complete(); }
+        }
+    }
+
     @Test void emptyRollbackStillHasADurableIntent() throws Exception {
         try (var journal = ConfigurationIntentJournal.open(directory())) {
             try (var ticket = journal.begin("rollback", Set.of())) { }

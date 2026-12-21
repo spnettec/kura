@@ -110,4 +110,39 @@ class ConfigurationRevisionTest {
         assertTrue(ConfigurationRevision.accepts(attribute("array", Scalar.INTEGER, Integer.MIN_VALUE), new Vector<>(List.of(1, 2))));
         assertThrows(Rejected.class, () -> ConfigurationRevision.copyPatch(new HashMap<>() {{ put("name", null); }}));
     }
+
+    @Test void extendedReadsKeepSmallTokensAndPatchLimitsAndBindEveryField() throws Exception {
+        var signer = new ConfigurationRevision();
+        var large = ConfigurationRevision.Budget.LARGE;
+        var small = component(Map.of("name", "unchanged"));
+        assertEquals(signer.token(small, 1, 1), signer.token(small, 1, 1, large));
+        var text = "x".repeat(70000);
+        assertThrows(Rejected.class, () -> signer.token(component(Map.of("name", text)), 0, 0));
+        assertThrows(Rejected.class, () -> ConfigurationRevision.copyPatch(Map.of("name", text)));
+        var first = signer.token(component(Map.of("name", text)), 0, 0, large);
+        assertNotEquals(first, signer.token(component(Map.of("name", text + "x")), 0, 0, large));
+        var props = new HashMap<String,Object>();
+        for (int i = 0; i < 4500; i++) { props.put("field-" + i, i); }
+        assertThrows(Rejected.class, () -> signer.token(component(props), 0, 0));
+        var before = signer.token(component(props), 0, 0, large);
+        var changed = ConfigurationRevision.overlay(props, Map.of("field-4499", -42), large);
+        assertNotEquals(before, signer.token(component(changed), 0, 0, large));
+        assertEquals(changed, ConfigurationRevision.copyEditProperties(changed, large));
+        assertThrows(Rejected.class, () -> ConfigurationRevision.copyEditProperties(changed));
+        assertThrows(Rejected.class, () -> ConfigurationRevision.overlay(props, Map.of()));
+    }
+
+    @Test void extendedBudgetStillRejectsOversizedAndUnsafeInputs() {
+        var signer = new ConfigurationRevision();
+        var large = ConfigurationRevision.Budget.LARGE;
+        var props = new HashMap<String,Object>();
+        for (int i = 0; i < 8193; i++) { props.put("p"+i, 1); }
+        assertThrows(Rejected.class, () -> signer.token(component(props), 0, 0, large));
+        props.clear();
+        for (int i = 0; i < 9; i++) { props.put("p"+i, "x".repeat(256 * 1024)); }
+        assertThrows(Rejected.class, () -> signer.token(component(props), 0, 0, large));
+        for (Object value : List.of("x".repeat(262145), new Object(), new int[257], new Password(new char[16385]))) {
+            assertThrows(Rejected.class, () -> signer.token(component(Map.of("name",value)),0,0,large));
+        }
+    }
 }

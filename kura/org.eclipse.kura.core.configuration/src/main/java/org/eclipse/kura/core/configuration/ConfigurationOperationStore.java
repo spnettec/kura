@@ -23,6 +23,7 @@ final class ConfigurationOperationStore {
     record Request(
             String id,
             boolean cancelled,
+            String kind,
             Map<String, String> created,
             Set<String> updated,
             Set<String> deleted,
@@ -155,12 +156,12 @@ final class ConfigurationOperationStore {
                 throw new IOException();
             byte[] bytes = readFile(intent), intentHash = hash(bytes);
             String previousCompletion;
-            try (var input = input(bytes, JOURNAL_MAGIC, uuid, "plan")) {
+            try (var input = input(bytes, JOURNAL_MAGIC, uuid, request.kind())) {
                 previousCompletion = input.readUTF();
                 if (!previousCompletion.isEmpty()
                         && !previousCompletion.matches("complete-[0-9a-f-]{36}"))
                     throw new IOException();
-                if (!names(input).equals(request.scope())) throw new IOException();
+                if (!names(input, scopeLimit(request.kind())).equals(request.scope())) throw new IOException();
                 end(input);
             }
             try (var input = input(readFile(dispatch), MAGIC, id, "dispatch")) {
@@ -235,7 +236,7 @@ final class ConfigurationOperationStore {
         try (var out = new DataOutputStream(bytes)) {
             out.writeInt(MAGIC);
             out.writeUTF(id);
-            out.writeUTF(plan == null ? "cancelled" : "plan");
+            out.writeUTF(plan == null ? "cancelled" : plan.importing == null ? "plan" : "import");
             var created = plan == null ? Map.<String, String>of() : plan.createdFactories;
             out.writeInt(created.size());
             for (var entry : new TreeMap<>(created).entrySet()) {
@@ -271,16 +272,18 @@ final class ConfigurationOperationStore {
         try (var input = new DataInputStream(new ByteArrayInputStream(bytes))) {
             if (input.readInt() != MAGIC || !input.readUTF().equals(id)) throw new IOException();
             String kind = input.readUTF();
-            if (!Set.of("plan", "cancelled").contains(kind)) throw new IOException();
+            if (!Set.of("plan", "import", "cancelled").contains(kind)) throw new IOException();
             int count = input.readInt();
-            if (count < 0 || count > 512) throw new IOException();
+            if (count < 0 || count > ("import".equals(kind) ? RecordedConfigurationPlan.IMPORT_LIMIT : 512)) throw new IOException();
             Map<String, String> created = new HashMap<>();
             for (int i = 0; i < count; i++) {
                 String pid = RecordedConfigurationPlan.pid(input.readUTF()),
                         factory = RecordedConfigurationPlan.pid(input.readUTF());
                 if (created.put(pid, factory) != null) throw new IOException();
             }
-            Set<String> updated = names(input), deleted = names(input), scope = names(input);
+            int limit = scopeLimit(kind);
+            Set<String> updated = names(input, limit), deleted = names(input, limit), scope = names(input, limit);
+            if ("import".equals(kind) && !deleted.isEmpty()) throw new IOException();
             end(input);
             Set<String> mutations = new HashSet<>(created.keySet());
             mutations.addAll(updated);
@@ -293,6 +296,7 @@ final class ConfigurationOperationStore {
             return new Request(
                     id,
                     cancelled,
+                    kind,
                     Map.copyOf(created),
                     Set.copyOf(updated),
                     Set.copyOf(deleted),
@@ -322,9 +326,13 @@ final class ConfigurationOperationStore {
             out.writeUTF(RecordedConfigurationPlan.pid(value));
     }
 
-    private static Set<String> names(DataInputStream input) throws Exception {
+    private static int scopeLimit(String kind) {
+        return "import".equals(kind) ? RecordedConfigurationPlan.IMPORT_LIMIT : 1024;
+    }
+
+    private static Set<String> names(DataInputStream input, int limit) throws Exception {
         int count = input.readInt();
-        if (count < 0 || count > 1024) throw new IOException();
+        if (count < 0 || count > limit) throw new IOException();
         Set<String> result = new HashSet<>();
         for (int i = 0; i < count; i++)
             if (!result.add(RecordedConfigurationPlan.pid(input.readUTF())))

@@ -24,6 +24,8 @@
 
     <service>
         <provide interface="org.eclipse.kura.configuration.ConfigurationService"/>
+        <provide interface="org.eclipse.kura.core.configuration.snapshot.SnapshotQuery"/>
+        <provide interface="org.eclipse.kura.core.configuration.snapshot.SnapshotImportService"/>
         <provide interface="org.eclipse.kura.configuration.ConfigurationRevisionService"/>
         <provide interface="org.eclipse.kura.configuration.metatype.OCDService"/>
     </service>

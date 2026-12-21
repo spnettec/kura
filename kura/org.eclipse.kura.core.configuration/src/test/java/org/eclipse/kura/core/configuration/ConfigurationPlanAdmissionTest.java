@@ -86,6 +86,25 @@ class ConfigurationPlanAdmissionTest {
     static Creation creation(String pid) { return new Creation(FACTORY,pid,Map.of("name","created")); }
 
     @Test
+    void graphSizedValuesMustRemainReadableAfterAPlan() throws Exception {
+        var service = new Fixture();
+        var before = service.baseline();
+        var large = List.of(update(FIRST, "测".repeat(75000)));
+        assertThrows(Rejected.class, () -> service.applyConfigurationPlanIfUnchanged(
+                large, List.of(), Set.of(), before));
+        var field = ConfigurationServiceImpl.class.getDeclaredField("largeRevisionPids");
+        field.setAccessible(true);
+        field.set(service, Set.of(FIRST));
+        assertThrows(Rejected.class, () -> service.applyConfigurationPlanIfUnchanged(
+                List.of(update(FIRST, "测".repeat(88000))), List.of(), Set.of(), before));
+        assertTrue(service.dispatched.isEmpty());
+        assertEquals(before, service.baseline());
+        service.applyConfigurationPlanIfUnchanged(large, List.of(), Set.of(), before);
+        assertNotEquals(before.get(FIRST), service.readRevision(FIRST).revision());
+        assertEquals(1, service.snapshots);
+    }
+
+    @Test
     void staticFactoryTypeMismatchRejectsTheEntirePlanBeforeDispatch() throws Exception {
         var service = new Fixture();
         service.declareFactoryAttribute("persistence", Tscalar.STRING, 0);

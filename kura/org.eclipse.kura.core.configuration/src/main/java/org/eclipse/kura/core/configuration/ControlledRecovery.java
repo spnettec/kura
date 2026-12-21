@@ -176,6 +176,14 @@ public final class ControlledRecovery {
                 }
             }
             long expected = snapshotId(current.snapshot);
+            try (var files = Files.newDirectoryStream(current.snapshot.getParent(), "snapshot_*.delta")) {
+                for (Path file : files) {
+                    String name = file.getFileName().toString();
+                    if (Long.parseLong(name.substring("snapshot_".length(), name.length() - ".delta".length())) >= expected) {
+                        throw failure();
+                    }
+                }
+            }
             try (var files = Files.newDirectoryStream(current.snapshot.getParent(), "snapshot_*.xml")) {
                 for (Path file : files) {
                     if (snapshotId(file) > expected) {

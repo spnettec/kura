@@ -31,6 +31,23 @@ import org.eclipse.kura.configuration.metatype.Scalar;
 
 /** Bounded, typed canonicalization. Never invokes an arbitrary property's toString(). */
 final class ConfigurationRevision {
+    // Only an administrator-selected PID/factory can use the larger, still bounded, read budget.
+    // Patch size, secrets, collection limits, stored revisions and transaction guard limits stay unchanged.
+    enum Budget {
+        DEFAULT(512, 16384, 256 * 1024),
+        LARGE(8192, 256 * 1024, 2 * 1024 * 1024);
+
+        final int fields;
+        final int stringBytes;
+        final int totalBytes;
+
+        Budget(int fields, int stringBytes, int totalBytes) {
+            this.fields = fields;
+            this.stringBytes = stringBytes;
+            this.totalBytes = totalBytes;
+        }
+    }
+
     private final byte[] key = new byte[32];
 
     ConfigurationRevision() { new SecureRandom().nextBytes(this.key); }
@@ -59,13 +76,17 @@ final class ConfigurationRevision {
     }
 
     String token(ComponentConfiguration configuration, long changes, long admissions) throws Rejected {
+        return token(configuration, changes, admissions, Budget.DEFAULT);
+    }
+
+    String token(ComponentConfiguration configuration, long changes, long admissions, Budget budget) throws Rejected {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(this.key, "HmacSHA256"));
             DataOutputStream out = bounded(new OutputStream() {
                 @Override public void write(int value) { mac.update((byte) value); }
                 @Override public void write(byte[] bytes, int offset, int length) { mac.update(bytes, offset, length); }
-            });
+            }, budget.totalBytes);
             text(out, "kura.configuration.revision.v2");
             text(out, configuration.getPid());
             out.writeLong(changes);
@@ -73,15 +94,8 @@ final class ConfigurationRevision {
               if (configuration.getDefinition() instanceof ProviderDefinition provider) {
                   text(out, "dynamic-provider"); text(out, provider.generation());
               }
-            var properties = configuration.getConfigurationProperties();
-            if (properties == null || properties.size() > 512 || properties.keySet().stream().anyMatch(k -> k == null)) {
-                throw unsupported();
-            }
-            out.writeInt(properties.size());
-            for (var entry : new TreeMap<>(properties).entrySet()) {
-                text(out, entry.getKey()); value(out, entry.getValue(), true);
-            }
-            var attributes = attributes(configuration.getDefinition());
+            writeProperties(out, configuration.getConfigurationProperties(), budget);
+            var attributes = attributes(configuration.getDefinition(), budget);
             out.writeInt(attributes.size());
             for (AD attribute : attributes.values()) {
                 text(out, attribute.getId()); text(out, attribute.getType() == null ? null : attribute.getType().name());
@@ -104,9 +118,38 @@ final class ConfigurationRevision {
         } catch (IOException | GeneralSecurityException e) { throw unsupported(); }
     }
 
+    // Run the same encoding and byte limits before admitting a new factory.
+    // No source definition for the new instance is trusted or required here.
+    static void checkImportProperties(Map<String, Object> values, Budget budget) throws Rejected {
+        try {
+            writeProperties(bounded(OutputStream.nullOutputStream(), budget.totalBytes), values, budget);
+        } catch (IOException ex) { throw unsupported(); }
+    }
+
+    private static void writeProperties(DataOutputStream out, Map<String, Object> properties, Budget budget)
+            throws Rejected, IOException {
+        if (properties == null || properties.size() > budget.fields || properties.keySet().stream().anyMatch(k -> k == null)) {
+            throw unsupported();
+        }
+        out.writeInt(properties.size());
+        for (var entry : new TreeMap<>(properties).entrySet()) {
+            text(out, entry.getKey());
+            if (entry.getValue() instanceof String text) {
+                out.writeByte(2);
+                text(out, text, budget.stringBytes);
+            } else {
+                value(out, entry.getValue(), true);
+            }
+        }
+    }
+
     static Map<String, AD> attributes(OCD definition) throws Rejected {
+        return attributes(definition, Budget.DEFAULT);
+    }
+
+    static Map<String, AD> attributes(OCD definition, Budget budget) throws Rejected {
         Map<String, AD> result = new TreeMap<>();
-        if (definition == null || definition.getAD() == null || definition.getAD().size() > 512) { throw unsupported(); }
+        if (definition == null || definition.getAD() == null || definition.getAD().size() > budget.fields) { throw unsupported(); }
         for (AD attribute : definition.getAD()) {
             if (attribute == null || attribute.getId() == null || result.put(attribute.getId(), attribute) != null) {
                 throw unsupported();
@@ -136,7 +179,11 @@ final class ConfigurationRevision {
     }
 
     static Map<String, Object> copyEditProperties(Map<String, Object> properties) throws Rejected {
-        if (properties == null || properties.size() > 512) { throw new Rejected(Reason.INVALID_ARGUMENT); }
+        return copyEditProperties(properties, Budget.DEFAULT);
+    }
+
+    static Map<String, Object> copyEditProperties(Map<String, Object> properties, Budget budget) throws Rejected {
+        if (properties == null || properties.size() > budget.fields) { throw new Rejected(Reason.INVALID_ARGUMENT); }
         Map<String, Object> result = new HashMap<>();
         for (var entry : properties.entrySet()) {
             String name = entry.getKey();
@@ -201,23 +248,33 @@ final class ConfigurationRevision {
     }
 
     private static void text(DataOutputStream out, String text) throws IOException, Rejected {
+        text(out, text, Budget.DEFAULT.stringBytes);
+    }
+
+    private static void text(DataOutputStream out, String text, int limit) throws IOException, Rejected {
         if (text == null) { out.writeInt(-1); return; }
+        if (text.length() > limit) { throw unsupported(); }
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        if (bytes.length > 16384) { throw unsupported(); }
+        if (bytes.length > limit) { throw unsupported(); }
         out.writeInt(bytes.length); out.write(bytes);
     }
 
     private static Rejected unsupported() { return new Rejected(Reason.UNSUPPORTED); }
 
     static Map<String, Object> overlay(Map<String, Object> current, Map<String, Object> patch) throws Rejected {
-        if (current == null || current.size() > 512) { throw unsupported(); }
+        return overlay(current, patch, Budget.DEFAULT);
+    }
+
+    static Map<String, Object> overlay(Map<String, Object> current, Map<String, Object> patch, Budget budget)
+            throws Rejected {
+        if (current == null || current.size() > budget.fields) { throw unsupported(); }
         Map<String, Object> merged = new HashMap<>();
         for (var entry : current.entrySet()) {
             if (entry.getKey() == null) { throw unsupported(); }
             if (entry.getValue() != null) { merged.put(entry.getKey(), copy(entry.getValue(), true)); }
         }
         merged.putAll(patch);
-        if (merged.size() > 512) { throw unsupported(); }
+        if (merged.size() > budget.fields) { throw unsupported(); }
         return merged;
     }
 
@@ -276,8 +333,12 @@ final class ConfigurationRevision {
     }
 
     private static DataOutputStream bounded(OutputStream delegate) {
+        return bounded(delegate, Budget.DEFAULT.totalBytes);
+    }
+
+    private static DataOutputStream bounded(OutputStream delegate, int limit) {
         return new DataOutputStream(new OutputStream() {
-            private int remaining = 256 * 1024;
+            private int remaining = limit;
             @Override public void write(int value) throws IOException {
                 if (--this.remaining < 0) { throw new IOException("revision size limit"); }
                 delegate.write(value);
