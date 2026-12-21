@@ -7,9 +7,10 @@ import static org.mockito.Mockito.*;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.ServiceLoader;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.jar.JarEntry;
@@ -39,6 +40,17 @@ class LazyBundleMetadataTest {
 
     void await(BooleanSupplier condition) throws Exception {
         for (int i = 0; i < 500; i++) { if (condition.getAsBoolean()) { return; } Thread.sleep(10); } fail("metadata event deadline");
+    }
+
+    // onBundleRemoved is synchronized. A timeout verifier would hold the service monitor
+    // while waiting for the refresh thread to enter the very same method.
+    private static Set<Bundle> recordRemovals(ConfigurationServiceImpl service) {
+        var removed = ConcurrentHashMap.<Bundle>newKeySet();
+        doAnswer(invocation -> {
+            removed.add(invocation.getArgument(0));
+            return null;
+        }).when(service).onBundleRemoved(any(Bundle.class));
+        return removed;
     }
 
     byte[] markerClass() throws Exception {   // a class of the fixture bundles: loading it is "using" the bundle
@@ -77,7 +89,8 @@ class LazyBundleMetadataTest {
     @Test void waitingLazyBundlesAreRegisteredOnceNotRepeatedWhenActiveAndWithdrawnOnRemoval() throws Exception {
         Framework framework = ServiceLoader.load(FrameworkFactory.class).findFirst().orElseThrow().newFramework(Map.of(Constants.FRAMEWORK_STORAGE, directory.resolve("framework").toString()));
         framework.init(); framework.start(); var context = framework.getBundleContext(); var service = mock(ConfigurationServiceImpl.class);
-        var current = new AtomicReference<Map<String,MetadataDefinition>>(Map.of()); var registrations = new HashMap<Bundle,Integer>();
+        var removed = recordRemovals(service);
+        var current = new AtomicReference<Map<String,MetadataDefinition>>(Map.of()); var registrations = new ConcurrentHashMap<Bundle, Integer>();
         doAnswer(invocation -> { Bundle bundle = invocation.getArgument(0); current.set(Map.copyOf(invocation.getArgument(1))); registrations.merge(bundle, 1, Integer::sum); return null; })
                 .when(service).replaceBundleMetadata(any(), anyMap());
         // The XML parser is an OSGi service that only exists inside a running Kura, and the real tracker hands bundle
@@ -112,8 +125,10 @@ class LazyBundleMetadataTest {
                 await(() -> registrations.containsKey(eager)); assertEquals(1, registrations.get(eager));
 
                 early.uninstall(); late.uninstall(); eager.uninstall();
-                verify(service, timeout(5000)).onBundleRemoved(early); verify(service, timeout(5000)).onBundleRemoved(late);
-                verify(service, timeout(5000)).onBundleRemoved(eager);
+                await(() -> removed.contains(early) && removed.contains(late) && removed.contains(eager));
+                verify(service).onBundleRemoved(early);
+                verify(service).onBundleRemoved(late);
+                verify(service).onBundleRemoved(eager);
             } finally { tracker.close(); }
         } finally { framework.stop(); assertNotEquals(FrameworkEvent.WAIT_TIMEDOUT, framework.waitForStop(5000).getType()); }
     }
@@ -121,7 +136,8 @@ class LazyBundleMetadataTest {
     @Test void aWaitingBundleThatIsUpdatedIsRegisteredAgainAndOneThatIsRemovedIsWithdrawnOnce() throws Exception {
         Framework framework = ServiceLoader.load(FrameworkFactory.class).findFirst().orElseThrow().newFramework(Map.of(Constants.FRAMEWORK_STORAGE, directory.resolve("framework").toString()));
         framework.init(); framework.start(); var context = framework.getBundleContext(); var service = mock(ConfigurationServiceImpl.class);
-        var registrations = new HashMap<Bundle,Integer>();
+        var removed = recordRemovals(service);
+        var registrations = new ConcurrentHashMap<Bundle, Integer>();
         doAnswer(invocation -> { registrations.merge((Bundle) invocation.getArgument(0), 1, Integer::sum); return null; }).when(service).replaceBundleMetadata(any(), anyMap());
         var tracker = new ComponentMetaTypeBundleTracker(context, service);
         var accessor = ComponentMetaTypeBundleTracker.class.getDeclaredMethod("waitingLazyListener"); accessor.setAccessible(true);
@@ -132,7 +148,9 @@ class LazyBundleMetadataTest {
             waiting.start(Bundle.START_ACTIVATION_POLICY); assertEquals(Bundle.STARTING, waiting.getState());
             tracker.open(); assertEquals(1, registrations.get(waiting));
             listener.bundleChanged(new BundleEvent(BundleEvent.UPDATED, waiting)); await(() -> registrations.get(waiting) >= 2);
-            listener.bundleChanged(new BundleEvent(BundleEvent.UNINSTALLED, waiting)); verify(service, timeout(5000)).onBundleRemoved(waiting);
+            listener.bundleChanged(new BundleEvent(BundleEvent.UNINSTALLED, waiting));
+            await(() -> removed.contains(waiting));
+            verify(service).onBundleRemoved(waiting);
             waiting.uninstall(); Thread.sleep(300); verify(service, times(1)).onBundleRemoved(waiting);
         } finally { tracker.close(); framework.stop(); assertNotEquals(FrameworkEvent.WAIT_TIMEDOUT, framework.waitForStop(5000).getType()); }
     }
