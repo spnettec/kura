@@ -150,7 +150,7 @@ Sibling 安装顺序通过 `/opt/eclipse/kura/framework/sibling-install-order` �
 - **API 与实现分离**：插件开发依赖 `org.eclipse.kura.api`，不要直接依赖 `core*` 实现
 - **Sibling 通过 Import-Package 拉 monorepo API**，**不要**把 sibling 的实现包反向引入 monorepo
 - **扩展点机制**：通过 `kura/tools/kura-addon-archetype` 模板创建新插件
-- **Kura 自带 Web 控制台是 GWT**（`gwtbootstrap3`，在 `kura-management-ui` sibling），不是 npm/React 生态；独立的多网关管理中心（`kura-management-console`）才是 Rust + React，两者不是同一个前端
+- **网关内置控制台默认使用 React**。`KURA_UI_MODE=react` 构建纯 React，`dual` 构建 React 与 GWT Web2 双入口，`web2` 只构建兼容入口。`kura-management-ui` 负责网关 Bundle，默认从 `kura-management-console/frontend/react` 构建嵌入版，也可使用已校验的 `KURA_EMBEDDED_ZIP` 和 `KURA_EMBEDDED_SHA256`。网关本地登录和操作可独立于中心与 Agent 运行。
 
 ## 开发注意事项
 
@@ -165,6 +165,8 @@ Sibling 安装顺序通过 `/opt/eclipse/kura/framework/sibling-install-order` �
 9. **Localization bundle 与上游分叉**，禁止 cherry-pick 上游 `664f0878e5` (#5891)
 
 ## Snapshot 行为
+
+默认每次保存完整 XML。明文环境可用 `kura.snapshots.full.interval`（2 到 1000）开启累积增量，加密环境继续使用完整加密快照。备份时保留整个快照目录。回退到只支持 XML 的版本前，按[增量快照指南](docs/incremental-snapshots.md)生成并核验最新完整 XML，避免丢失最后一次全量保存后的编辑。
 
 ### 卸 sibling 后的孤儿配置项
 
@@ -208,6 +210,21 @@ WARN  Error creating configuration with pid: <pid> and factory pid: <factoryPid>
 `XmlJavaComponentConfigurationsMapper.marshal()` 写出 `<esf:value>` 时，如果值含有 `<`、`>` 或 `&`，自动用 `<![CDATA[...]]>` 包裹。这样 `initCode`、`xml.data` 等内联代码可以直接嵌入原始源码，不会因转义问题导致快照 XML 解析失败。
 
 ## 上游同步策略
+
+### 需单独复核的第三方补丁
+
+两个 Maven 模块沿用上游 Bundle-SymbolicName。发布包、IDEA 开发运行集和 Equinox 容器测试中，同一 BSN 只能选用一个实现。
+
+| 本仓库模块 | Bundle-SymbolicName | 上游版本 | 定制 Bundle 版本 | 补丁范围 |
+|---|---|---|---|---|
+| `kura/org.eclipse.equinox.cm.yofc` | `org.eclipse.equinox.cm` | 1.6.400 | `1.6.400.yofc02` | `ConfigurationStore` 的 PID 预筛和新存储目录首次写入 |
+| `kura/org.apache.aries.spifly.yofc` | `org.apache.aries.spifly.dynamic.bundle` | 1.3.7 | `1.3.7.yofc01` | `ProviderBundleTrackerCustomizer` 查找脚本引擎描述符的快速路径 |
+
+升级时同时核对上游二进制、源码包、许可证和 MANIFEST。逐项对照 POM 的替换上下文与生成源码，保留 `failOnNoReplacements`。CM 还使用 Equinox 内部的 ReliableFile 接口。上游已覆盖相同需求时，先验证可移除的补丁，再同步调整发行包与运行集。
+
+按[启动性能说明](docs/startup-performance.md)检查配置重读、代次冲突、脚本服务注册与回退路径，再运行 `RUN_TESTS=1 RUN_IT=1 BUILD_DOCKER=0 ./build-all.sh`。核实实际装入的 BSN 和版本，确认脚本工厂均只注册一次。
+
+### 同步 Eclipse Kura
 
 - 不能用 `git merge -s ours` 来跳过单个 commit——会把 ancestor 也吞掉
 - YOFC 设计偏离 upstream 的 commit 通过 plumbing `commit-tree` 显式构造合并节点（详见 memory）
