@@ -85,7 +85,9 @@ class ConfigurationOperationReceiptsRuntimeIT {
         Class<?> creation=core.loadClass("org.eclipse.kura.configuration.ConfigurationRevisionService$Creation");
         Object item=creation.getConstructor(String.class,String.class,Map.class).newInstance("receipt.factory","receipt.created",Map.of("password","not-journaled"));
         Class<?> plan=core.loadClass(CORE+".RecordedConfigurationPlan");
-        var constructor=plan.getDeclaredConstructors()[0];constructor.setAccessible(true);
+        Class<?> guard=core.loadClass("org.eclipse.kura.configuration.ConfigurationRevisionService$DeletionGuard");
+        var constructor=plan.getDeclaredConstructor(List.class,List.class,Set.class,Map.class,guard);
+        constructor.setAccessible(true);
         Object detached=constructor.newInstance(List.of(),List.of(item),Set.of(),Map.of(),null);
         Class<?> journal=core.loadClass(CORE+".ConfigurationIntentJournal");
         Method open=journal.getDeclaredMethod("open",Path.class);open.setAccessible(true);

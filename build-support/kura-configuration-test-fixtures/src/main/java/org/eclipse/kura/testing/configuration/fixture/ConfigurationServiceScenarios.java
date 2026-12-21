@@ -364,17 +364,15 @@ public class ConfigurationServiceScenarios {
     public void testUpdateConfigurationPidPropertiesNull() {
         whenUpdateConfiguration(null, null);
 
-        thenNPExceptionOccurred();
+        thenUndefinedUpdateRejected();
     }
 
     @Test
     public void testUpdateConfigurationPidPropertiesNullProps() {
-        givenUpdateConfiguration("abcdefg", null);
+        whenUpdateConfiguration("abcdefg", null);
 
-        whenGetComponentConfiguration("abcdefg");
-
-        thenConfigurationIsNull();
-        thenNoExceptionOccurred();
+        thenUndefinedUpdateRejected();
+        thenUnknownComponentConfigurationsRemainAbsent("abcdefg");
     }
 
     @Test
@@ -471,12 +469,8 @@ public class ConfigurationServiceScenarios {
 
         whenUpdateConfigurations();
 
+        thenUndefinedUpdateRejected();
         thenUnknownComponentConfigurationsRemainAbsent("ex1", "ex2", "ex3");
-        thenSnapshotsIncreasedBy(1);
-        thenLastSnapshotNotContainsProperties("ex1", this.exampleProperties);
-        thenLastSnapshotNotContainsProperties("ex2", this.exampleProperties);
-        thenLastSnapshotNotContainsProperties("ex3", this.exampleProperties);
-        thenNoExceptionOccurred();
     }
 
     @Test
@@ -781,14 +775,6 @@ public class ConfigurationServiceScenarios {
         this.configurableComponentPids = this.configurationService.getConfigurableComponentPids();
     }
 
-    private void givenUpdateConfiguration(String pid, Map<String, Object> properties) {
-        try {
-            this.configurationService.updateConfiguration(pid, properties);
-        } catch (Exception e) {
-            fail("Configuration scenario precondition failed", e);
-        }
-    }
-
     private void givenComponentConfigurationIsAvailable(String pid) {
         try {
             long deadline = System.currentTimeMillis() + COMPONENT_AVAILABILITY_TIMEOUT_MS;
@@ -1022,9 +1008,10 @@ public class ConfigurationServiceScenarios {
         assertEquals(code, ((KuraException) this.exceptionOccurred.get()).getCode());
     }
 
-    private void thenNPExceptionOccurred() {
-        assertTrue(this.exceptionOccurred.isPresent());
-        assertTrue(this.exceptionOccurred.get() instanceof NullPointerException);
+    private void thenUndefinedUpdateRejected() {
+        // Public writes to unserved PIDs fail at admission, before dispatch or snapshot rotation.
+        thenKuraExceptionOccurred(KuraErrorCode.NOT_FOUND);
+        assertEquals(this.snapshotsBefore, this.snapshotsAfter, "Rejected writes must preserve every snapshot ID");
     }
 
     private void thenKuraPartialSuccessExceptionOccurred() {
