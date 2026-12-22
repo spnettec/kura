@@ -8,11 +8,20 @@
 `dnsmasq.service`，默认通配监听 53 端口，与 BIND 或系统解析器争用。
 仅升级依赖不会移除既有包。安装脚本保留管理员的 DNS、DHCP 和 PXE 服务。
 
-1. 升级 Core 和当前已安装的 Networking。核对下列输出，确认没有其他软件依赖
-   完整的 `dnsmasq`，且 `dnsmasq-base` 仍在。
+1. 备份现场配置，再升级 Core 和当前已安装的 Networking。若测试机在
+   `framework/config.ini` 启用了大资产编辑，升级后核对并按需恢复
+   `kura.configuration.revision.large.pids`。不要用旧文件覆盖整个新模板。
+   核对软件包，确认没有其他软件依赖完整的 `dnsmasq`，且 `dnsmasq-base` 仍在。
 
    ```sh
-   dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Depends}\n' 'kura-*' dnsmasq-base | grep -E '^ii +((kura-core|kura-networking|dnsmasq-base) )'
+   dpkg-query -W -f='${db:Status-Abbrev} ${Package} ${Depends}\n' 'kura-*' dnsmasq-base \
+     | grep -E '^ii +(kura-core|kura-networking|dnsmasq-base) '
+   dpkg-query -W -f='${Status}\n' dnsmasq
+   ```
+
+   若 `dnsmasq` 没有安装，直接执行第 5 步。若仍为 `install ok installed`，继续核对。
+
+   ```sh
    apt-mark showauto dnsmasq
    apt-cache rdepends --installed --important dnsmasq
    systemctl cat dnsmasq.service
@@ -30,16 +39,27 @@
    sudo apt-get -s --no-auto-remove remove dnsmasq
    ```
 
-4. 确认计划后执行以下命令，保留配置文件。复查 53 端口归属和实际域名解析。
+4. 确认计划后，先取消全局服务的自启动，再移除服务包并保留配置文件。
+   若先删除服务包，部分系统会留下失效的启动链接或 SysV 启用状态。
 
    ```sh
+   sudo systemctl disable --now dnsmasq.service
    sudo apt-get --no-auto-remove remove dnsmasq
+   systemctl show dnsmasq.service -p LoadState -p ActiveState
+   ```
+
+5. 确认 BIND 监听地址、系统解析和 DHCP 语法。用站点允许解析的域名替换
+   `example.org`。若递归查询受限，改用 BIND 本地权威记录。系统的 hosts 文件
+   不能保证 BIND 也提供同名记录。重启后再检查一次。
+
+   ```sh
    sudo apt-get check
+   sudo dpkg --audit
    sudo /usr/sbin/dnsmasq --test --conf-file=/etc/kura/dhcp-service/dnsmasq.conf
    systemctl --failed
    sudo ss -luntp 'sport = :53'
-   getent hosts "$(hostname)"
-   # 若已安装 dig，再验证 BIND 的 UDP 和 TCP 响应
-   dig @127.0.0.1 localhost A +short
-   dig @127.0.0.1 localhost A +tcp +short
+   getent ahostsv4 example.org
+   # 已安装 dig 且 BIND 监听 127.0.0.1 时
+   dig @127.0.0.1 example.org. A +notcp
+   dig @127.0.0.1 example.org. A +tcp
    ```
