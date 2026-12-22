@@ -118,3 +118,61 @@ view "site-recursion" IN {
 
 参见 BIND 9.20.24 的 [递归查询上限](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-max-recursion-queries)
 和 [IPv6 查询源](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-query-source-v6)。
+
+### 缩短高延迟链路上的首次递归时间
+
+当每轮公网往返需要数百毫秒时，一个域名可能要跨多个顶级域查找权威服务器。
+独立递归站点可选用 BIND 的 [根区镜像](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-type%20mirror)。
+BIND 从公开的根区传送服务器同步数据，传送及重启加载时校验 DNSSEC。
+本地文件只保存根区。业务域名的地址仍需递归解析。
+
+此方案要求网关时钟准确、根信任锚有效、允许向批准的根区源发起 DNS 查询和
+TCP 53 区传送，且 BIND 工作目录可写。先核对 `named -C` 输出中
+`_default_iana_root_zone_primaries` 的地址。下面是 Ubuntu 26.04、BIND 9.20.24
+上使用该清单 IPv4 地址的示例。双栈网络和不同发行版应按实际配置复核。
+已由 Kura 管理的 LAN 转发器不适用本例。
+
+1. 备份已验证的 `named.conf.root-hints`。确认工作目录没有同名业务文件。
+   用下方内容**替换**上例中的视图，避免同时定义两个根区。
+
+   ```conf
+   view "site-recursion" IN {
+       query-source-v6 none;
+       zone "." {
+           type mirror;
+           file "site-root.db";
+           notify no;
+           allow-transfer { none; };
+           primaries {
+               192.0.32.132;
+               192.0.47.132;
+               170.247.170.2;
+               192.33.4.12;
+               192.5.5.241;
+               192.112.36.4;
+               193.0.14.129;
+           };
+       };
+   };
+   ```
+
+2. 通过配置检查后重载。首次传送和校验完成后，确认类型为 `mirror`、
+   `secure: yes`，并记录序列号、下一次刷新和到期时间。检查工作目录有
+   持久化的 `site-root.db`。根区 SOA 响应应带 `ad` 和 `RRSIG`，无 `aa`。
+   到达计划刷新时间后再查 `zonestatus`。即使序列号未变，也要核对到期时间是否后移。
+
+   ```sh
+   sudo named-checkconf -z && sudo systemctl reload named
+   sudo rndc zonestatus . IN site-recursion
+   dig -r @127.0.0.1 . SOA +dnssec +nocdflag +tries=1 +noall +comments +answer
+   sudo journalctl -b -u named --no-pager | grep -E 'Transfer status|mirror zone|expired'
+   ```
+
+3. 每轮重启后按上文先做非递归检查，再对同一个已签名域名只发一次递归请求。
+   对照相同的域名、记录类型和 UDP/TCP。用 `Query time` 计算延迟，同时检查
+   日志确认本轮已从磁盘加载镜像。不要把首次下载安装或系统启动时间混入查询耗时。
+
+根区副本缺失或过期且刷新失败时，BIND 会回到正常递归，耗时可能上升。
+排查上游可达性、时钟、磁盘权限和信任锚，保留 DNSSEC。需撤回时恢复备份，
+用 `sudo named-checkconf -z && sudo systemctl reload named` 加载，再验证首查。
+参见 [RFC 8806 的根区刷新与失效处理](https://www.rfc-editor.org/rfc/rfc8806.html#section-3)。
