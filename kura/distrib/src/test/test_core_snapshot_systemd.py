@@ -75,7 +75,7 @@ class SystemdCoreValidationTest(unittest.TestCase):
         self.assertIn('TemporaryFileSystem=/etc/kura:ro /var/lib:ro\n', unit)
         self.assertIn('BindPaths=/var/lib/kura-management-agent\n', unit)
         unit=unit.replace('Type=simple','Type=oneshot\nRemainAfterExit=yes')
-        admission='ExecStartPre=/usr/bin/python3 -I /usr/lib/kura-management-agent/setup.py check\n'
+        admission='ExecStartPre=/usr/lib/kura-management-agent/yofc-agent-admin legacy check\n'
         self.assertEqual(1, unit.count(admission))
         unit=unit.replace(admission,'')
         unit=unit.replace('ExecStart=/usr/bin/yofc-management-agent',
