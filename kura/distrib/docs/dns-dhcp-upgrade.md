@@ -63,3 +63,58 @@
    dig @127.0.0.1 example.org. A +notcp
    dig @127.0.0.1 example.org. A +tcp
    ```
+
+## 53 端口正常，重启后首次递归查询却返回 SERVFAIL
+
+先分开查系统解析器和 BIND。`getent` 可能走 systemd-resolved，成功也无法
+证明 BIND 能完成递归。记录开机后的**第一次**查询，后续请求可能复用缓存。
+以下示例适用于允许直接递归、监听回环地址的主机。换用站点允许的已签名域名。
+
+```sh
+cat /proc/sys/kernel/random/boot_id
+ip -6 route show default
+sudo journalctl -b -u named -o short-monotonic --no-pager
+dig -r @127.0.0.1 example.org. A +norecurse +tries=1
+dig -r @127.0.0.1 example.org. A +dnssec +nocdflag +tries=1 +time=25
+dig -r @::1 example.org. AAAA +tcp +dnssec +nocdflag +tries=1 +time=25
+```
+
+冷缓存下首条 `dig` 应没有目标地址。后两条检查 `NOERROR`、地址记录、`ad` 标志及
+`RRSIG`。`+time=25` 仅用于观察单次请求最终得到的应答。另行记录实际耗时，
+区分客户端先超时和服务器明确返回 `SERVFAIL`。若只有本地 IPv6 路由，
+检查目标权威服务器是否可达。单条 `network unreachable` 不足以确诊。
+在隔离实例上用相同的根提示和空缓存对照，检查调试日志是否出现
+`exceeded max queries`。BIND 9.20.24 默认每个名字允许 50 次迭代查询，
+不可达的 IPv6 尝试可能在拿到答案前耗尽额度。
+
+### 仅有 IPv4 外网的站点
+
+确认上述原因后，可在 BIND 对应的 `options` 或 `view` 中设置
+`query-source-v6 none;`。这只限制向上游查询的传输，仍可监听 IPv6、
+返回 AAAA 记录并执行 DNSSEC 校验。不要把它作为所有网关的安装默认值。
+
+在 Ubuntu 26.04 的独立递归实例上，Kura 会核对 `/etc/default/named`、
+`named.conf` 和 `named.conf.options` 的发行版原文。若主配置保留
+`named.conf.root-hints`，且全机只有其中一个根提示区、无其他视图、
+本地区或转发器，可备份该文件，再在该文件内将原有根提示区放入同一个视图。
+保留原来的根提示文件路径。以下是该布局的完整示例。
+
+```conf
+view "site-recursion" IN {
+    query-source-v6 none;
+    zone "." {
+        type hint;
+        file "/usr/share/dns/root.hints";
+    };
+};
+```
+
+运行 `sudo named-checkconf -z`，通过后用 `sudo systemctl reload named`
+加载。新视图有独立的信任锚状态，使用 `sudo rndc managed-keys status`
+核对根密钥，再检查双栈客户端查询并重启验证首查。
+若检查失败，恢复该文件的备份并重新校验和加载。切换至 IPv6 上游、增加区、
+启用 Kura 管理的 LAN 转发或升级 BIND 前，重新核对视图与上游策略。
+已有自定义区的站点要在现有配置内调整，不能单独套用上面的视图。
+
+参见 BIND 9.20.24 的 [递归查询上限](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-max-recursion-queries)
+和 [IPv6 查询源](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-query-source-v6)。
