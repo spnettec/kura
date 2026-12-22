@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: EPL-2.0
+from email.parser import Parser
 from ipaddress import IPv4Address, IPv6Address
 from pathlib import Path
 import os
@@ -23,6 +24,15 @@ SECOND = 'link1,198.51.100.1,24,198.51.100.100,198.51.100.120,,600,0'
 
 
 class DhcpServiceTest(unittest.TestCase):
+    def test_deb_requires_the_verified_dhcp_binary_without_the_global_dns_service(self):
+        path = Path(__file__).resolve().parents[1] / 'main/resources/variants/linux/unfiltered/deb/control/control'
+        fields = Parser().parsestr('\n'.join(line for line in path.read_text().splitlines()
+                                            if not line.startswith('#')))
+        # The broker checks dnsmasq-base's files. An alternative DHCP server cannot satisfy it.
+        self.assertIn('dnsmasq-base', [group.strip() for group in fields['Depends'].split(',')])
+        for field in ('Pre-Depends', 'Depends', 'Recommends'):
+            self.assertNotRegex(fields.get(field, ''), r'(?:^|[,|])\s*dnsmasq(?=[:\s,|]|$)')
+
     def test_daemon_restarts_on_failure_with_only_the_projected_configuration(self):
         units = Path(__file__).resolve().parents[1] / 'main/resources/unfiltered/pkg/install'
         fields = dict(line.split('=', 1) for line in (units / service.DAEMON_UNIT).read_text().splitlines()

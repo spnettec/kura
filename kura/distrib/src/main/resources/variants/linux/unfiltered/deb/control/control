@@ -19,7 +19,7 @@ Depends: systemd, kmod, python3-dbus, openjdk-21-jre-headless | temurin-21-jdk |
  setserial, zip, gzip, unzip, procps, usbutils, socat, gawk, sed, inetutils-telnet, iputils-ping,
  ssh | openssh, openssl, busybox, openvpn,
  chrony, chronyc | chrony, cron | cronie,
- network-manager | networkmanager, bind9 | bind, dnsmasq | isc-dhcp-server, isc-dhcp-client | dhcpcd, iw, iptables, modemmanager,
+ network-manager | networkmanager, bind9 | bind, dnsmasq-base, isc-dhcp-client | dhcpcd, iw, iptables, modemmanager,
  logrotate, gpsd
 Breaks: kura-networking (<< 3.0.0~git202611210559.d0a80e0-1),
  kura-firewall-only (<< 3.0.0~git202611210524.71f30b6-1),

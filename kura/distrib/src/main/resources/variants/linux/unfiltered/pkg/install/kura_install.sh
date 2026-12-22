@@ -121,10 +121,8 @@ configure_brokers() {
     if [ -f /usr/lib/sysusers.d/kura-icmp-probe.conf ]; then
         /usr/bin/systemd-sysusers /usr/lib/sysusers.d/kura-icmp-probe.conf || exit 1
     fi
-    # manage running services — kura.core.clock owns NTP, so stop the system
-    # time daemons. Anything network-related (NetworkManager, ModemManager,
-    # dnsmasq, dhcpcd, systemd-networkd) is handled by kura-networking's own
-    # install script when that sibling is installed.
+    # kura.core.clock owns NTP. Leave host network services alone, including
+    # any administrator-installed dnsmasq.service. Kura uses kura-dhcp.service.
     /usr/bin/systemctl daemon-reload || exit 1
     systemctl_if_present stop systemd-timesyncd
     systemctl_if_present disable systemd-timesyncd
@@ -164,12 +162,6 @@ configure_runtime() {
 
     # copy snapshot_0.xml
     cp "${INSTALL_DIR}/kura/user/snapshots/snapshot_0.xml" "${INSTALL_DIR}/kura/.data/snapshot_0.xml" || exit 1
-
-    # Networking setup (firewall/iptables, netplan/NM renderer, cloud-init disable,
-    # /etc/network/interfaces commenting, dnsmasq, bind/named, systemd-resolved
-    # stub) is owned by kura-networking. kura-core no longer touches the host's
-    # network configuration so a core-only install leaves netplan/NM/iptables
-    # untouched.
 
     # disable NTP service — kura.core.clock owns time, regardless of networking
     if command -v timedatectl > /dev/null ;
