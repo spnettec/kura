@@ -19,6 +19,8 @@
 
 ## 核验与恢复
 
+DNSSEC 依赖正确的网关时间。原地升级和保留数据重装时，安装器保留现场选择的系统授时服务，不会重新关闭 chrony、systemd-timesyncd 或调用 `timedatectl set-ntp false`。首次安装仍采用原有 Kura 时钟策略。若旧环境已经停用了系统授时，升级不会擅自开启。请按现场配置选择一个授时来源，并在虚拟机长时间挂起后核对实际 UTC 时间和授时源偏差。
+
 ```sh
 sudo systemctl status kura-bind-recursion.timer named --no-pager
 sudo journalctl -u kura-bind-recursion -b --no-pager

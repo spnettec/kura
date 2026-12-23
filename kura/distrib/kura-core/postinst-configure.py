@@ -307,7 +307,7 @@ class Configure:
                 prepare_brokers(recovery['mode'])
             self.publish(directory, original, f'setup-{step}-intent', recovery, secret)
 
-        invoke()
+        invoke(recovery['mode'])
 
         with policy.locked():
             require(policy.fence() == fence and self.read_intent(directory, original) == (recovery, secret)
@@ -1238,8 +1238,8 @@ def main():
     if action.startswith('setup-'):
         step = action.removeprefix('setup-')
 
-        def invoke():
-            subprocess.run(['/bin/sh', str(installer), f'--configure-{step}'], check=True)
+        def invoke(mode):
+            subprocess.run(['/bin/sh', str(installer), f'--configure-{step}', mode], check=True)
             os.sync()
 
         def prepare_brokers(mode):

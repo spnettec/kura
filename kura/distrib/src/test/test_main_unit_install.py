@@ -29,6 +29,31 @@ case "$1:$FAIL" in daemon-reload:reload|enable:enable) exit 47;; esac
 exit 0
 '''); self.systemctl.chmod(0o700)
 
+    def test_only_a_fresh_install_takes_ownership_of_host_time(self):
+        source = SOURCE.read_text()
+        options = source[source.index('IS_NETWORKING_PROFILE='):source.index('configure_layout()')]
+        brokers = source[source.index('    if [ "${INSTALL_MODE}" = install ];'):source.index('    # set up users')]
+        runtime = source[source.index('    # timedatectl would'):source.index('    # Main writes these files')]
+        # Exercise the actual shell branches without any access to a host bus.
+        commands = options + """
+systemctl_if_present() { echo "$*"; }
+timedatectl() { echo "$*"; }
+""" + brokers + runtime
+        fresh = ['stop systemd-timesyncd', 'disable systemd-timesyncd',
+                 'stop chrony', 'disable chrony', 'set-ntp false']
+        for args, expected in [((), fresh), (('--configure-brokers', 'install'), fresh),
+                               (('--configure-brokers', 'upgrade'), []),
+                               (('--configure-runtime', 'upgrade'), []),
+                               (('--configure-runtime', 'reinstall'), [])]:
+            with self.subTest(args=args):
+                result = subprocess.run(['/bin/sh', '-c', commands, 'install-test', *args],
+                                        check=True, capture_output=True, text=True, env={'PATH': '/nonexistent'})
+                self.assertEqual(expected, result.stdout.splitlines())
+        refused = subprocess.run(['/bin/sh', '-c', commands, 'install-test', '--configure-runtime', 'unknown'],
+                                 capture_output=True, text=True, env={'PATH': '/nonexistent'})
+        self.assertNotEqual(0, refused.returncode)
+        self.assertFalse(refused.stdout)
+
     def invoke(self, fail=''):
         raw = SOURCE.read_text(); start = raw.index('# set up kura init\n'); end = raw.index('# setup snapshot_0 recovery folder', start)
         script = raw[start:end]

@@ -26,6 +26,7 @@ INSTALL_DIR=/opt/eclipse
 DEFER_KEY_SERVICE=false
 KEY_PROVISION_ACTION=auto
 CONFIGURE_STEP=all
+INSTALL_MODE=install
 case "${1-}" in
     '') ;;
     --defer-key-service) DEFER_KEY_SERVICE=true; KEY_PROVISION_ACTION=package ;;
@@ -33,6 +34,10 @@ case "${1-}" in
         DEFER_KEY_SERVICE=true
         KEY_PROVISION_ACTION=package
         CONFIGURE_STEP=${1#--configure-}
+        case "${2-install}" in
+            install|upgrade|reinstall) INSTALL_MODE=${2-install} ;;
+            *) echo "Unsupported Kura install mode" >&2; exit 1 ;;
+        esac
         ;;
     *) echo "Unsupported Kura installer argument" >&2; exit 1 ;;
 esac
@@ -121,13 +126,15 @@ configure_brokers() {
     if [ -f /usr/lib/sysusers.d/kura-icmp-probe.conf ]; then
         /usr/bin/systemd-sysusers /usr/lib/sysusers.d/kura-icmp-probe.conf || exit 1
     fi
-    # kura.core.clock owns NTP. Leave host network services alone, including
-    # any administrator-installed dnsmasq.service. Kura uses kura-dhcp.service.
+    # Only a fresh install establishes the initial clock policy. Disabling
+    # the site's time source again can break DNSSEC after a VM resumes.
     /usr/bin/systemctl daemon-reload || exit 1
-    systemctl_if_present stop systemd-timesyncd
-    systemctl_if_present disable systemd-timesyncd
-    systemctl_if_present stop chrony
-    systemctl_if_present disable chrony
+    if [ "${INSTALL_MODE}" = install ]; then
+        systemctl_if_present stop systemd-timesyncd
+        systemctl_if_present disable systemd-timesyncd
+        systemctl_if_present stop chrony
+        systemctl_if_present disable chrony
+    fi
 
     # set up users and grant permissions
     cp "${INSTALL_DIR}/kura/install/manage_kura_users.sh" "${INSTALL_DIR}/kura/.data/manage_kura_users.sh" || exit 1
@@ -163,9 +170,8 @@ configure_runtime() {
     # copy snapshot_0.xml
     cp "${INSTALL_DIR}/kura/user/snapshots/snapshot_0.xml" "${INSTALL_DIR}/kura/.data/snapshot_0.xml" || exit 1
 
-    # disable NTP service — kura.core.clock owns time, regardless of networking
-    if command -v timedatectl > /dev/null ;
-      then
+    # timedatectl would also stop and disable a site-selected NTP provider.
+    if [ "${INSTALL_MODE}" = install ] && command -v timedatectl > /dev/null; then
         timedatectl set-ntp false
     fi
 

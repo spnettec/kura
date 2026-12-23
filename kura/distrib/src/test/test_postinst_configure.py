@@ -305,7 +305,7 @@ class ConfigureTest(unittest.TestCase):
                 patch.object(target, 'retained_layout_inputs', return_value=({'cohortSha256': 'cohort'}, {}, {})), \
                 patch.object(lifecycle, 'published_cohort_matches', return_value=True):
             with self.assertRaisesRegex(lifecycle.Refused, 'unresolved'):
-                target.run_step('layout', lambda: self.fail('Historical layout was redispatched'))
+                target.run_step('layout', lambda _mode: self.fail('Historical layout was redispatched'))
             with patch.object(configure, 'publish_sibling', side_effect=interrupt), self.assertRaises(InterruptedError):
                 target.finish_issued_layout(lambda: None)
             verified = self.stage / configure.ISSUED_LAYOUT_VERIFIED
@@ -318,9 +318,9 @@ class ConfigureTest(unittest.TestCase):
             target.finish_issued_layout(lambda: None)
             self.assertEqual(prior, executable.stat().st_ino)
             self.assertEqual(target.apply('resume'), ('INSTALLER', 'reinstall'))
-            target.run_step('layout', lambda: self.fail('Historical layout was redispatched'))
+            target.run_step('layout', lambda _mode: self.fail('Historical layout was redispatched'))
             dispatched = []
-            target.run_step('brokers', lambda: dispatched.append('brokers'))
+            target.run_step('brokers', lambda _mode: dispatched.append('brokers'))
             self.assertEqual(dispatched, ['brokers'])
             self.assertTrue(verified.exists())
             self.assertEqual(lifecycle.decode(verified.read_bytes())['originalOutcome'], 'UNRESOLVED')
@@ -331,7 +331,7 @@ class ConfigureTest(unittest.TestCase):
 
     def install_steps(self):
         for name in configure.INSTALLER_STEPS:
-            self.configure.run_step(name, lambda: None)
+            self.configure.run_step(name, lambda _mode: None)
             self.configure.apply('resume')
 
     @unittest.skipUnless(os.geteuid() == 0, 'checks a root-owned package fence')
@@ -444,7 +444,8 @@ class ConfigureTest(unittest.TestCase):
         before = (self.stage/'intent.json').read_bytes()
         calls = []
 
-        def interrupt():
+        def interrupt(mode):
+            self.assertEqual('install', mode)
             calls.append('layout')
             raise InterruptedError()
         with self.assertRaises(InterruptedError):
@@ -500,15 +501,15 @@ class ConfigureTest(unittest.TestCase):
             last = old / 'bin' / names[-1]
             last.write_bytes(last.read_bytes() + b'changed')
             with self.assertRaisesRegex(lifecycle.Refused, 'Retained launchers differ'):
-                controller.run_step('layout', lambda: self.fail('Unexpected dispatch'))
+                controller.run_step('layout', lambda _mode: self.fail('Unexpected dispatch'))
             self.assertEqual((templates / names[0]).read_bytes(), (physical / 'bin' / names[0]).read_bytes())
             last.write_bytes((old / 'bin' / names[0]).read_bytes())
             with patch.object(configure.os, 'replace', side_effect=interrupt), self.assertRaises(InterruptedError):
-                controller.run_step('layout', lambda: self.fail('Unexpected dispatch'))
+                controller.run_step('layout', lambda _mode: self.fail('Unexpected dispatch'))
             self.assertFalse((self.stage / 'setup-layout-intent.json').exists())
             self.assertEqual((old / 'bin' / names[0]).read_bytes(), (physical / 'bin' / names[0]).read_bytes())
             self.assertEqual((templates / names[1]).read_bytes(), (physical / 'bin' / names[1]).read_bytes())
-            controller.run_step('layout', lambda: self.assertEqual(binding(old), binding(physical)))
+            controller.run_step('layout', lambda _mode: self.assertEqual(binding(old), binding(physical)))
             self.assertTrue((self.stage / 'setup-layout-returned.json').is_file())
 
     def test_retained_layout_syncs_pid_one_before_issuing_intent(self):
@@ -548,7 +549,7 @@ class ConfigureTest(unittest.TestCase):
                 return command(arguments).splitlines()[0] + '\n'
             return command(arguments)
 
-        def invoke():
+        def invoke(mode):
             self.assertTrue(intent.is_file())
             self.assertEqual(self.fence, self.policy.enter('install'))
 
@@ -556,14 +557,14 @@ class ConfigureTest(unittest.TestCase):
                 patch.object(self.policy, 'check_extended_journal'), \
                 patch.object(self.policy, 'command', side_effect=manager):
             with self.assertRaisesRegex(lifecycle.Refused, 'PID 1 reload failed'):
-                controller.run_step('layout', lambda: self.fail('Dispatched after failed reload'))
+                controller.run_step('layout', lambda _mode: self.fail('Dispatched after failed reload'))
             self.assertFalse(intent.exists())
             self.assertEqual(self.fence, self.policy.fence())
             fail_reload = False
             for load_state in ('error', 'not-found'):
                 with self.subTest(load_state=load_state):
                     with self.assertRaisesRegex(lifecycle.Refused, 'PID 1 cannot load kura-key-recovery.service'):
-                        controller.run_step('layout', lambda: self.fail('Dispatched while the unit was unavailable'))
+                        controller.run_step('layout', lambda _mode: self.fail('Dispatched while the unit was unavailable'))
                     self.assertFalse(intent.exists())
                     self.assertEqual(self.fence, self.policy.fence())
             refresh_units = True
@@ -573,7 +574,7 @@ class ConfigureTest(unittest.TestCase):
     def test_broker_quiescence_precedes_the_original_upgrade_dispatch(self):
         self.configure.copies['upgrade'].mkdir(mode=0o700)
         self.configure.apply('begin')
-        self.configure.run_step('layout', lambda: None)
+        self.configure.run_step('layout', lambda _mode: None)
         self.configure.apply('resume')
         brokers_intent = self.stage / 'setup-brokers-intent.json'
 
@@ -584,13 +585,14 @@ class ConfigureTest(unittest.TestCase):
 
         with self.assertRaisesRegex(lifecycle.Refused, 'Unpaired active broker'):
             self.controller().run_step(
-                'brokers', lambda: self.fail('Dispatched before quiescence'),
+                'brokers', lambda _mode: self.fail('Dispatched before quiescence'),
                 prepare_brokers=reject_active_unpaired_broker,
             )
         self.assertFalse(brokers_intent.exists())
         self.assertEqual(('INSTALLER', 'upgrade'), self.controller().apply('resume'))
 
-        def interrupted_dispatch():
+        def interrupted_dispatch(mode):
+            self.assertEqual('upgrade', mode)
             self.assertTrue(brokers_intent.is_file())
             raise InterruptedError()
 
@@ -598,13 +600,13 @@ class ConfigureTest(unittest.TestCase):
             self.controller().run_step('brokers', interrupted_dispatch, prepare_brokers=lambda mode: None)
         with self.assertRaisesRegex(lifecycle.Refused, 'brokers is unresolved'):
             self.controller().run_step(
-                'brokers', lambda: self.fail('Redispatched unresolved broker setup'),
+                'brokers', lambda _mode: self.fail('Redispatched unresolved broker setup'),
                 prepare_brokers=lambda mode: self.fail('Prepared an already issued step'),
             )
 
     def test_new_install_can_resume_when_system_bus_was_unavailable_before_dispatch(self):
         self.configure.apply('begin')
-        self.configure.run_step('layout', lambda: None)
+        self.configure.run_step('layout', lambda _mode: None)
         self.configure.apply('resume')
         original = (self.stage / 'intent.json').read_bytes()
         calls = []
@@ -614,10 +616,10 @@ class ConfigureTest(unittest.TestCase):
             raise subprocess.CalledProcessError(1, 'busctl')
 
         with self.assertRaises(subprocess.CalledProcessError):
-            self.configure.run_step('brokers', lambda: calls.append('dispatched'), prepare_brokers=unavailable)
+            self.configure.run_step('brokers', lambda _mode: calls.append('dispatched'), prepare_brokers=unavailable)
         self.assertFalse((self.stage / 'setup-brokers-intent.json').exists())
         self.assertEqual(('INSTALLER', 'install'), self.controller().apply('resume'))
-        self.controller().run_step('brokers', lambda: calls.append('dispatched'), prepare_brokers=calls.append)
+        self.controller().run_step('brokers', lambda _mode: calls.append('dispatched'), prepare_brokers=calls.append)
         self.controller().apply('resume')
         self.assertEqual(['install', 'dispatched'], calls)
         self.assertEqual(original, (self.stage / 'intent.json').read_bytes())
@@ -795,39 +797,39 @@ class ConfigureTest(unittest.TestCase):
         self.configure.apply('begin')
         self.assertEqual(('INSTALLER', 'install'), self.controller().apply('status'))
         with self.assertRaisesRegex(lifecycle.Refused, 'Out-of-order'):
-            self.configure.run_step('brokers', lambda: self.fail('Out-of-order dispatch'))
+            self.configure.run_step('brokers', lambda _mode: self.fail('Out-of-order dispatch'))
         with self.assertRaisesRegex(lifecycle.Refused, 'Missing completed'):
             self.configure.apply('prepared')
         calls = []
-        self.configure.run_step('layout', lambda: calls.append('layout'))
+        self.configure.run_step('layout', lambda _mode: calls.append('layout'))
         self.configure.apply('resume')
         self.assertEqual(('INSTALLER', 'install'), self.controller().apply('status'))
         for step in configure.INSTALLER_STEPS:
-            self.controller().run_step(step, lambda: calls.append(step))
+            self.controller().run_step(step, lambda _mode: calls.append(step))
             self.controller().apply('resume')
         self.assertEqual(list(configure.INSTALLER_STEPS), calls)
         self.configure.apply('prepared')
 
     def test_step_receipt_cannot_be_substituted_for_another_step(self):
         self.configure.apply('begin')
-        self.configure.run_step('layout', lambda: None)
+        self.configure.run_step('layout', lambda _mode: None)
         self.configure.apply('resume')
-        self.configure.run_step('brokers', lambda: None)
+        self.configure.run_step('brokers', lambda _mode: None)
         self.configure.apply('resume')
         (self.stage/'setup-brokers-complete.json').write_bytes((self.stage/'setup-layout-complete.json').read_bytes())
         with self.assertRaisesRegex(lifecycle.Refused, 'Invalid installer step receipt'):
-            self.controller().run_step('runtime', lambda: self.fail('Dispatch after invalid receipt'))
+            self.controller().run_step('runtime', lambda _mode: self.fail('Dispatch after invalid receipt'))
         self.assertEqual(self.fence, self.policy.fence())
 
     def test_resume_completes_only_the_exact_original_returned_step(self):
         self.configure.apply('begin')
-        self.configure.run_step('layout', lambda: None)
+        self.configure.run_step('layout', lambda _mode: None)
         witness = self.stage / 'setup-layout-returned.json'
         receipt = self.stage / 'setup-layout-complete.json'
         before = self.fixture.data_identity()
         self.assertFalse(receipt.exists())
         with self.assertRaisesRegex(lifecycle.Refused, 'layout is unresolved'):
-            self.controller().run_step('layout', lambda: self.fail('Dispatched again'))
+            self.controller().run_step('layout', lambda _mode: self.fail('Dispatched again'))
         with self.assertRaisesRegex(lifecycle.Refused, 'another package or Root'):
             self.controller('6.0.0-2').apply('resume')
         self.assertFalse(receipt.exists())
@@ -840,6 +842,6 @@ class ConfigureTest(unittest.TestCase):
         self.assertEqual(('INSTALLER', 'install'), self.controller().apply('resume'))
         self.assertTrue(receipt.is_file())
         self.assertEqual(proof, witness.read_bytes())
-        self.controller().run_step('layout', lambda: self.fail('Dispatched after completion'))
+        self.controller().run_step('layout', lambda _mode: self.fail('Dispatched after completion'))
         self.assertEqual(self.fence, self.policy.fence())
         self.assertEqual(before, self.fixture.data_identity())
