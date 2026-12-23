@@ -23,6 +23,14 @@ node(env.KURA_CI_AGENT_LABEL ?: '') {
             archiveArtifacts artifacts: 'kura/target/ci/summary.json', allowEmptyArchive: false
         }
     }
+    if (env.KURA_ALLURE == '1') {
+        stage('Generate Allure report') {
+            timeout(time: 30, unit: 'MINUTES') {
+                sh 'python3 -B kura/tools/ci/allure-report.py'
+                archiveArtifacts artifacts: 'kura/target/ci/allure-report/index.html', allowEmptyArchive: false
+            }
+        }
+    }
     if (env.KURA_PMD == '1') {
         stage('Generate PMD report') {
             timeout(time: 2, unit: 'HOURS') {

@@ -195,6 +195,24 @@ class WorkspaceEntryTest(unittest.TestCase):
                 self.assertIn("JDK 21 or newer", result.stderr)
                 self.assertFalse(self.marker.exists())
 
+    def test_allure_is_opt_in_and_only_uses_fresh_output(self):
+        output = self.root / "target/ci"
+        results = output / "allure-results"
+        results.mkdir(parents=True)
+        stale = results / "old-result.json"
+        stale.write_text("{}")
+        self.env["KURA_ALLURE"] = "0"
+        self.assertEqual(7, self.run_entry().returncode)
+        self.assertTrue(stale.exists())
+        self.env["KURA_ALLURE"] = "1"
+        self.assertEqual(0, self.run_entry("--check").returncode)
+        self.assertTrue(stale.exists())
+        (self.root / "build-all.sh").write_text(
+            '#!/bin/sh\nprintf "%s" "$KURA_ALLURE_RESULTS_DIR" > "$CI_MARKER"\nexit 7\n')
+        self.assertEqual(7, self.run_entry().returncode)
+        self.assertEqual(results.resolve(), Path(self.marker.read_text()).resolve())
+        self.assertFalse(stale.exists())
+
     def test_build_failure_preserved_and_old_reports_cleared(self):
         output = self.root / "target/ci"
         (output / "test-reports").mkdir(parents=True)

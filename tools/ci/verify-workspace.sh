@@ -43,6 +43,11 @@ mkdir -p "$ROOT/target/ci"
 # An interrupted run must never publish reports from the preceding build.
 rm -rf "$ROOT/target/ci/test-reports"
 rm -f "$ROOT/target/ci/summary.json"
+if [[ "${KURA_ALLURE:-0}" == 1 ]]; then
+    export KURA_ALLURE_RESULTS_DIR="$ROOT/target/ci/allure-results"
+    rm -rf "$KURA_ALLURE_RESULTS_DIR" "$ROOT/target/ci/allure-report"
+    mkdir -p "$KURA_ALLURE_RESULTS_DIR"
+fi
 started="$(python3 -c 'import time; print(time.time())')"
 set +e
 RUN_TESTS=1 RUN_IT=1 BUILD_DOCKER=0 MVN="$MVN" "$ROOT/build-all.sh"

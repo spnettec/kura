@@ -110,3 +110,27 @@ The Maven profile pins the Eclipse Kura Basic Integrity rules to one upstream
 revision. For an offline build, cache the Maven artifacts and point
 `KURA_PMD_RULESET` to an absolute path to the same rules file. No Jenkins tool
 installation, Sonar instance or quality gate is required for this report.
+
+## Optional test traceability
+
+Provision the Allure 3 CLI on the build agent (`ALLURE_BIN` can select the
+executable). Set `KURA_ALLURE=1` for Jenkins or run the following locally.
+
+```bash
+KURA_ALLURE=1 bash tools/ci/verify-workspace.sh
+python3 -B tools/ci/allure-report.py
+```
+
+The entry creates a fresh `target/ci/allure-results` directory and exports
+its absolute path as `KURA_ALLURE_RESULTS_DIR`. The shared Maven parent then
+adds the Allure JUnit Platform listener and Eclipse Kura test annotations at
+test scope. Existing JUnit 5 dependency management remains active. No listener
+or annotation bundle is installed in the gateway. The first opt-in build needs
+the test annotations from the Eclipse Kura releases repository.
+
+Jenkins archives `target/ci/allure-report/index.html` after a successful run.
+The static page includes the Core commit and optional build number. Inspect it
+before sharing, as assertion details can include values from test fixtures.
+JUnit XML and the existing CI summary remain the authoritative counts.
+Tests outside the shared parent and tests reported as a group by a launcher
+can have different totals in Allure.
