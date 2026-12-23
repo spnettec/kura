@@ -23,6 +23,14 @@ node(env.KURA_CI_AGENT_LABEL ?: '') {
             archiveArtifacts artifacts: 'kura/target/ci/summary.json', allowEmptyArchive: false
         }
     }
+    if (env.KURA_PMD == '1') {
+        stage('Generate PMD report') {
+            timeout(time: 2, unit: 'HOURS') {
+                sh 'bash kura/tools/ci/pmd.sh'
+                archiveArtifacts artifacts: 'kura/kura/target/pmd.xml', allowEmptyArchive: false
+            }
+        }
+    }
     stage('Archive distributions') {
         archiveArtifacts artifacts: '**/target/**/*.deb,**/target/**/*.dp', allowEmptyArchive: false
     }

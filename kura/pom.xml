@@ -425,6 +425,71 @@
         </dependencies>
     </dependencyManagement>
     <profiles>
+        <!-- The aggregate analysis is a separate CI step. It must never
+             participate in the normal workspace package or test lifecycle. -->
+        <profile>
+            <id>en50716</id>
+            <properties>
+                <maven-pmd-plugin.version>3.28.0</maven-pmd-plugin.version>
+                <pmd.version>7.27.0</pmd.version>
+                <en50716.ruleset>https://raw.githubusercontent.com/eclipse-kura/pmd-rulesets/d12dbf2aa2ceb1a412a69e61888cc6fcde491609/src/main/resources/eurotech-java-ruleset-BI.xml</en50716.ruleset>
+            </properties>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-pmd-plugin</artifactId>
+                        <version>${maven-pmd-plugin.version}</version>
+                        <inherited>false</inherited>
+                        <configuration>
+                            <rulesets>
+                                <ruleset>${en50716.ruleset}</ruleset>
+                            </rulesets>
+                            <failOnViolation>false</failOnViolation>
+                            <printFailingErrors>true</printFailingErrors>
+                            <includeTests>false</includeTests>
+                            <!-- plugin level, not execution level: the forked aggregate-pmd does not see the
+                                 configuration of the execution that forks it -->
+                            <excludeRoots>
+                                <excludeRoot>${project.basedir}/org.eclipse.equinox.cm.yofc</excludeRoot>
+                                <excludeRoot>${project.basedir}/org.apache.aries.spifly.yofc</excludeRoot>
+                            </excludeRoots>
+                            <excludes>
+                                <exclude>**/KuraPayloadProto.java</exclude>
+                                <exclude>org/eclipse/tahu/protobuf/**</exclude>
+                            </excludes>
+                            <analysisCache>false</analysisCache>
+                            <linkXRef>false</linkXRef>
+                            <targetJdk>${maven.compiler.release}</targetJdk>
+                        </configuration>
+                        <dependencies>
+                            <dependency>
+                                <groupId>net.sourceforge.pmd</groupId>
+                                <artifactId>pmd-core</artifactId>
+                                <version>${pmd.version}</version>
+                            </dependency>
+                            <dependency>
+                                <groupId>net.sourceforge.pmd</groupId>
+                                <artifactId>pmd-java</artifactId>
+                                <version>${pmd.version}</version>
+                            </dependency>
+                        </dependencies>
+                        <executions>
+                            <!-- on demand only: one consolidated report (kura/target/pmd.xml) for all the bundles:
+                                 mvn -f kura/pom.xml pmd:aggregate-pmd-check@en50716 -->
+                            <execution>
+                                <id>en50716</id>
+                                <goals>
+                                    <goal>aggregate-pmd-check</goal>
+                                </goals>
+                                <phase>none</phase>
+                                <inherited>false</inherited>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
         <profile>
             <id>javadocs</id>
             <activation>

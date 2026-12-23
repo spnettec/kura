@@ -97,3 +97,16 @@ No Jenkins server run or additional Linux validation was performed. Deployment
 to a live CI service remains an environment integration step, not a claimed
 passing result. The complete Mac application business probe has its own evidence;
 the wrapper itself does not launch the application.
+
+## Optional EN 50716 PMD report
+
+After the workspace build, run `bash tools/ci/pmd.sh` in the Core repository.
+On a prepared Jenkins agent, set `KURA_PMD=1` to archive the aggregate report
+from `kura/target/pmd.xml` relative to this repository. The script honors
+`MVN` and `KURA_MAVEN_REPO`. PMD findings are informational. Failure to run
+the analysis or produce a new report fails the requested stage.
+
+The Maven profile pins the Eclipse Kura Basic Integrity rules to one upstream
+revision. For an offline build, cache the Maven artifacts and point
+`KURA_PMD_RULESET` to an absolute path to the same rules file. No Jenkins tool
+installation, Sonar instance or quality gate is required for this report.
