@@ -88,6 +88,103 @@ class CoreRemovalHomeTest(unittest.TestCase):
         for field in ('st_uid', 'st_gid', 'st_mode', 'st_mtime_ns'):
             self.assertEqual(getattr(original, field), getattr(actual, field), field)
 
+    def settings_fixture(self):
+        import test_postinst_configure as fixture
+        root = self.retained.parent
+        self.home.ROOT = root
+        self.home.JOURNAL_KEY = root / 'journal.key'
+        secret = os.urandom(32)
+        self.home.JOURNAL_KEY.write_bytes(secret)
+        self.home.JOURNAL_KEY.chmod(0o600)
+        self.retained.chmod(0o700)
+        previous = self.registry.parent / 'config.ini'
+        previous.write_bytes(b'osgi.nl=zh_CN\nunchanged=old\n# site\ncustom=x\n')
+        previous.with_suffix('.ini.dist').write_bytes(b'osgi.nl=en\nunchanged=old\n')
+        self.incoming = b'osgi.nl=fr\nunchanged=new\nnew.key=1\n'
+        self.expected = b'new.key=1\nosgi.nl=zh_CN\nunchanged=new\n# site\ncustom=x\n'
+        self.configure = fixture.configure
+        self.api = fixture.lifecycle
+        self.enterContext(patch.object(self.configure, 'CORE_CONFIGURE_FRAMEWORK_SHA',
+                                       hashlib.sha256(self.incoming).hexdigest(), create=True))
+        server = self.configure.Configure(self.api, self.api.Lifecycle(root, 0), self.target, '2', 'a'*64, 'b'*64)
+        server.copies['reinstall'] = self.retained
+        self.secret = secret
+        self.server = server
+        return previous
+
+    def capture_settings(self):
+        previous = self.settings_fixture()
+        self.home.capture(self.retained)
+        self.home.park(self.retained)
+        self.home.remove(self.retained)
+        previous.parent.mkdir(parents=True)
+        self.home.HOME.symlink_to(self.target)
+        for path in (previous, previous.with_suffix('.ini.dist')):
+            path.write_bytes(self.incoming)
+            path.chmod(0o640)
+            os.chown(path, 0, 1234)
+        return previous
+
+    def restore_settings(self, verify=False):
+        history = self.server.removed_trees(self.op, self.retained, self.secret)
+        self.server.restore_retained_framework(self.retained, history, verify=verify)
+
+    def test_reinstall_reconciles_site_values_with_new_defaults_and_retries_publication(self):
+        target = self.capture_settings()
+        saved = self.retained / 'framework/config.ini'
+        self.assertEqual(0o600, saved.stat().st_mode & 0o777)
+        self.assertNotEqual(saved.read_bytes(), self.expected)
+        with patch.object(self.server.policy, 'sync', side_effect=InterruptedError), self.assertRaises(InterruptedError):
+            self.restore_settings()
+        self.assertEqual(self.expected, target.read_bytes())
+        self.assertEqual(self.incoming, target.with_suffix('.ini.dist').read_bytes())
+        self.assertEqual((1234, 0o640), (target.stat().st_gid, target.stat().st_mode & 0o777))
+        inode = target.stat().st_ino
+        self.restore_settings()
+        self.restore_settings(verify=True)
+        self.assertEqual(inode, target.stat().st_ino)
+        target.write_bytes(self.incoming)
+        with self.assertRaisesRegex(self.api.Refused, 'Unexpected incoming framework'):
+            self.server.retire_removed_trees(self.op, self.retained, self.secret)
+        self.assertTrue(saved.exists())
+
+    def test_reinstall_refuses_changed_inputs_and_unpaired_site_copy(self):
+        target = self.capture_settings()
+        with self.assertRaisesRegex(self.api.Refused, 'Unpaired retained'):
+            self.server.restore_retained_framework(self.retained, None)
+        target.write_bytes(b'local.edit=1')
+        with self.assertRaisesRegex(self.api.Refused, 'Unexpected incoming framework'):
+            self.restore_settings()
+        target.write_bytes(self.incoming)
+        factory = target.with_suffix('.ini.dist')
+        factory.write_bytes(b'changed=1')
+        with self.assertRaisesRegex(self.api.Refused, 'Incoming framework template'):
+            self.restore_settings()
+        factory.write_bytes(self.incoming)
+        saved = self.retained / 'framework/config.ini'
+        saved.rename(self.retained / 'original')
+        shutil.copyfile(self.retained / 'original', saved)
+        saved.chmod(0o600)
+        with self.assertRaisesRegex(self.api.Refused, 'Original framework settings'):
+            self.restore_settings()
+        self.assertEqual(self.incoming, target.read_bytes())
+
+    def test_remove_stops_if_site_settings_change_before_retirement(self):
+        site = self.settings_fixture()
+        self.home.capture(self.retained)
+        site.write_bytes(b'new.site.override=1')
+        with self.assertRaisesRegex(ValueError, 'Framework settings changed'):
+            self.home.park(self.retained)
+        self.assertTrue(self.target.exists())
+
+    def test_remove_does_not_follow_a_framework_symlink(self):
+        site = self.settings_fixture()
+        site.unlink()
+        site.symlink_to(self.registry)
+        with self.assertRaises(ValueError):
+            self.home.capture(self.retained)
+        self.assertFalse((self.retained / 'removal-home.json').exists())
+
     def test_completed_job_across_removal_and_reinstall(self):
         import hashlib
         import test_postinst_configure as configure_tests

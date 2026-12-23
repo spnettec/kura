@@ -516,6 +516,7 @@ def embed_configure_phases(control, assembly, repair_predecessor=None, issued=No
                            ('CORE_RETAINED_PREFLIGHT_SOURCE', 'retained-generation-preflight.py')):
         names[name] = Path(__file__).with_name(filename).read_bytes()
     for name, relative in (
+            ('CORE_CONFIGURE_FRAMEWORK_SHA', 'framework/config.ini.dist'),
             ('CORE_CONFIGURE_LIFECYCLE_SHA', 'bin/kura_key_service_lifecycle.py'),
             ('CORE_CONFIGURE_MANIFEST_SHA', 'libexec/key-backup/manifest.json'),
             ('CORE_CONFIGURE_INSTALLER_SHA', 'install/kura_install.sh'),

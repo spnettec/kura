@@ -91,12 +91,12 @@ def removal_tag(record, context=b'kura-core-removal-packages-v1\0'):
     return hmac.new(key, context + payload, hashlib.sha256).hexdigest()
 
 
-def generation_input(path, limit=65536):
+def generation_input(path, limit=65536, *, allow_empty=False):
     protected(path, False)
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         before = os.fstat(stream.fileno())
         require(stat.S_ISREG(before.st_mode) and before.st_nlink == 1 and before.st_uid == 0
-                and not before.st_mode & 0o7022 and 0 < before.st_size <= limit,
+                and not before.st_mode & 0o7022 and (allow_empty or before.st_size > 0) and before.st_size <= limit,
                 'Unsafe published-generation file')
         raw = stream.read(limit + 1)
         after = path.lstat()
@@ -292,7 +292,7 @@ def capture_history(physical, record):
         pattern = re.compile(re.escape('.' + registry.name) + r'\.(install|uninstall)-[0-9a-f]{64}\.done')
         if registry.parent.is_dir() and any(pattern.fullmatch(path.name) for path in registry.parent.iterdir()):
             record['packages'] = identity(packages)
-    if not retained_trees(record):
+    if not retained_trees(record) and 'frameworkConfig' not in record:
         return
     # Park on the installation filesystem, even when /var/lib is a different mount.
     holder = Path(tempfile.mkdtemp(prefix='.kura-removed-packages-', dir=PARENT))
@@ -398,6 +398,21 @@ def locate_retention(destination):
 def park(retained):
     record, physical, holder = paired_removal(retained)
     no_mounts_below(holder)
+    if 'frameworkConfig' in record:
+        # A retry must not retire an administrator's later edits or rely on
+        # a different copy, even when the staging directory was renamed.
+        for field, name in (('previous', 'config.ini'), ('baseline', 'config.ini.dist')):
+            source = physical / 'framework' / name
+            saved = retained / 'framework' / name
+            expected = record['frameworkConfig'][field]
+            if expected is None:
+                require(not os.path.lexists(source) and not os.path.lexists(saved), 'Unexpected framework template')
+                continue
+            raw = generation_input(saved, 1 << 20, allow_empty=True)
+            require(identity(saved) == [expected['device'], expected['inode']]
+                    and hashlib.sha256(raw).hexdigest() == expected['sha256']
+                    and raw == generation_input(source, 1 << 20, allow_empty=True),
+                    'Framework settings changed during removal')
     transfers = []
     for name, recorded in retained_trees(record).items():
         source, saved = physical / name, holder / name
@@ -490,17 +505,29 @@ def capture(retained):
     registry = framework / 'sibling-install-order'
     if os.path.lexists(framework):
         protected(framework, True)
+        saved = retained / 'framework'
+        if os.path.lexists(registry) or os.path.lexists(framework / 'config.ini'):
+            saved.mkdir(mode=0o700)
         if os.path.lexists(registry):
             protected(registry, False)
             require(not registry.lstat().st_mode & 0o7000, 'Invalid sibling registry mode')
-            saved = retained / 'framework'
-            saved.mkdir(mode=0o700)
             destination = saved / registry.name
             subprocess.run(['/bin/cp', '--preserve=mode,ownership,timestamps,xattr',
                             '--no-dereference', '--', registry, destination], check=True)
             with destination.open('rb') as stream:
                 os.fsync(stream.fileno())
             sync_dir(saved)
+        if os.path.lexists(framework / 'config.ini'):
+            # Only these two property files are site inputs. Never copy a
+            # running framework's locks, caches or executable state.
+            def preserve(name):
+                raw = generation_input(framework / name, 1 << 20, allow_empty=True)
+                write_new(saved / name, raw)
+                device, inode = identity(saved / name)
+                return dict(device=device, inode=inode, sha256=hashlib.sha256(raw).hexdigest())
+            record['frameworkConfig'] = dict(
+                previous=preserve('config.ini'),
+                baseline=preserve('config.ini.dist') if os.path.lexists(framework / 'config.ini.dist') else None)
     capture_generation(physical, retained, operation)
     capture_history(physical, record)
     raw = json.dumps(record, sort_keys=True).encode()

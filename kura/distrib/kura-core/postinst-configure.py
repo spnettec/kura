@@ -666,18 +666,34 @@ class Configure:
         binding = capture.get('frameworkConfig')
         if binding is None:
             return
-        require, policy = self.api.require, self.policy
         parked = copy / '.old-home'
-        require(self.package_identity(parked) == {k: capture['source'][k] for k in ('device', 'inode')},
-                'Original framework home changed')
+        self.api.require(self.package_identity(parked) == {k: capture['source'][k] for k in ('device', 'inode')},
+                         'Original framework home changed')
+        prior = copy / '.framework-prior' if verify and capture.get('frameworkFences') else parked / 'framework'
+        self.apply_framework_config(prior, binding, verify=verify, upgrade_copy=copy)
+
+    def restore_retained_framework(self, copy, history, *, verify=False):
+        prior = copy / 'framework'
+        binding = history[0].get('frameworkConfig') if history is not None else None
+        if binding is None:
+            # Older removers preserved the sibling registry only.
+            self.api.require(not any(os.path.lexists(prior / name) for name in ('config.ini', 'config.ini.dist')),
+                             'Unpaired retained framework settings')
+            return
+        self.api.require(bool(binding['baseline']) == os.path.lexists(prior / 'config.ini.dist'),
+                         'Retained framework template changed')
+        self.apply_framework_config(prior, dict(binding, incomingSha256=CORE_CONFIGURE_FRAMEWORK_SHA),
+                                    verify=verify)
+
+    def apply_framework_config(self, prior, binding, *, verify, upgrade_copy=None):
+        require, policy = self.api.require, self.policy
 
         def contents(path, expected):
-            data = policy.read(path, limit=1 << 20, private=False)
+            data = policy.read(path, limit=1 << 20, private=upgrade_copy is None)
             require(dict(**self.package_identity(path), sha256=hashlib.sha256(data).hexdigest()) == expected,
                     'Original framework settings changed')
             return data
 
-        prior = copy / '.framework-prior' if verify and capture.get('frameworkFences') else parked / 'framework'
         previous = contents(prior / 'config.ini', binding['previous'])
         baseline = (contents(prior / 'config.ini.dist', binding['baseline'])
                     if binding['baseline'] else CORE_LEGACY_FRAMEWORK)
@@ -694,7 +710,8 @@ class Configure:
         # Stage privately on the same filesystem and preserve the successor
         # package's restricted code ownership, even on a configure retry.
         info = target.lstat()
-        with tempfile.TemporaryDirectory(dir=copy) as temp:
+        # The retained source under /var/lib may be on a different volume.
+        with tempfile.TemporaryDirectory(dir=upgrade_copy or target.parent, prefix='.kura-config-') as temp:
             staged = Path(temp) / 'config.ini'
             with staged.open('xb') as stream:
                 stream.write(merged)
@@ -927,6 +944,7 @@ class Configure:
 
     def retire_removed_trees(self, original, copy, secret):
         history = self.removed_trees(original, copy, secret)
+        self.restore_retained_framework(copy, history, verify=True)
         if history is None:
             return
         capture, parked, tag = history
@@ -1085,6 +1103,7 @@ class Configure:
                                 self.publish_record(archived, original, raw)
                     if mode == 'reinstall':
                         history = self.removed_trees(original, self.copies[mode], secret)
+                        self.restore_retained_framework(self.copies[mode], history)
                         if history is not None and 'runtimeDataDirectory' in history[0]:
                             require(os.path.lexists(directory / 'retained-data-handoff.json'),
                                     'Original retained runtime data handoff is unresolved')
