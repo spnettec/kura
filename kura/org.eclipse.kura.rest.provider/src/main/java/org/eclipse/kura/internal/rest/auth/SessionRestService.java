@@ -14,6 +14,7 @@ package org.eclipse.kura.internal.rest.auth;
 
 import java.security.Principal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,7 +79,7 @@ public class SessionRestService {
     private final PasswordStrengthVerificationService passwordStrengthVerificationService;
     private final LoginBannerService loginBannerService;
     private final Supplier<IdentityPersistence> identityPersistence;
-    private RestServiceOptions options;
+    private volatile RestServiceOptions options;
 
     public SessionRestService(final UserAdminHelper userAdminHelper, final RestSessionHelper restSessionHelper,
             final ConfigurationAdmin configurationAdmin,
@@ -287,10 +288,21 @@ public class SessionRestService {
     @GET
     @Path(SessionRestServiceConstants.AUTHENTICATION_INFO)
     @Produces(MediaType.APPLICATION_JSON)
-    public AuthenticationInfoDTO getAuthenticationMethodInfo() {
+    public AuthenticationInfoDTO getAuthenticationMethodInfo(@Context final HttpServletRequest request,
+            @Context final HttpServletResponse response) {
 
-        final boolean isPasswordAuthEnabled = options.isPasswordAuthEnabled();
-        final boolean isCertificateAuthenticationEnabled = options.isCertificateAuthEnabled();
+        final RestServiceOptions current = this.options;
+        if (!request.isSecure()) {
+            // A new console must also fail closed against an older provider that accepted an empty port list.
+            if (!current.isSessionManagementEnabled() || !RestSessionHelper.acceptsSession(request)) {
+                throw new WebApplicationException(Status.NOT_FOUND);
+            }
+            response.setHeader("Cache-Control", "no-store");
+            response.setHeader("X-Kura-HTTP-Session", "allowed");
+        }
+
+        final boolean isPasswordAuthEnabled = current.isPasswordAuthEnabled();
+        final boolean isCertificateAuthenticationEnabled = current.isCertificateAuthEnabled();
 
         final String preLoginBannerMessage = loginBannerService.getPreLoginBanner().orElse(null);
 
@@ -301,7 +313,12 @@ public class SessionRestService {
         final Map<String, Object> httpServiceConfig = ConfigurationAdminHelper
                 .loadHttpServiceConfigurationProperties(configAdmin);
 
-        final Set<Integer> httpsClientAuthPorts = ConfigurationAdminHelper.getHttpsMutualAuthPorts(httpServiceConfig);
+        // A client-auth connector can serve other applications without exposing the REST login route.
+        final Set<Integer> httpsClientAuthPorts = new HashSet<>(
+                ConfigurationAdminHelper.getHttpsMutualAuthPorts(httpServiceConfig));
+        if (!current.getAllowedPorts().isEmpty()) {
+            httpsClientAuthPorts.retainAll(current.getAllowedPorts());
+        }
 
         if (!httpsClientAuthPorts.isEmpty()) {
             return new AuthenticationInfoDTO(isPasswordAuthEnabled, true, httpsClientAuthPorts, preLoginBannerMessage);

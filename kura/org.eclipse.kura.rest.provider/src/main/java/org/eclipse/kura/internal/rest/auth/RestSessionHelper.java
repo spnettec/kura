@@ -31,6 +31,11 @@ import jakarta.ws.rs.container.ContainerRequestContext;
 @SuppressWarnings("restriction")
 public class RestSessionHelper {
 
+    static boolean acceptsSession(HttpServletRequest request) {
+        return request.isSecure() || Integer.valueOf(request.getLocalPort())
+                .equals(request.getAttribute(SessionRestServiceConstants.HTTP_SESSION_PORT));
+    }
+
     private final UserAdminHelper userAdminHelper;
 
     public RestSessionHelper(final UserAdminHelper userAdminHelper) {

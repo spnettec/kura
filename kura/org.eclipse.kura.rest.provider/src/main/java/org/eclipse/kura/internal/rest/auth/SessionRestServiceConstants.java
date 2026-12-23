@@ -23,6 +23,9 @@ public class SessionRestServiceConstants {
     public static final String CURRENT_IDENTITY = "/currentIdentity";
     public static final String AUTHENTICATION_INFO = "/authenticationInfo";
 
+    // Per-request servlet attribute set only by the REST connector filter. Never a client header or session property.
+    public static final String HTTP_SESSION_PORT = "org.eclipse.kura.rest.http.session.port";
+
     private SessionRestServiceConstants() {
     }
 }

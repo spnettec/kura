@@ -72,6 +72,7 @@ public class SessionAuthProviderTest {
         this.auditScope = AuditContext.openScope(new AuditContext(this.auditProperties));
 
         when(this.requestContext.getUriInfo()).thenReturn(this.uriInfo);
+        when(this.request.isSecure()).thenReturn(true);
         when(this.session.getId()).thenReturn("sessionId");
 
         this.provider = new SessionAuthProvider(this.sessionHelper,
@@ -85,6 +86,23 @@ public class SessionAuthProviderTest {
     @AfterEach
     public void teardown() {
         this.auditScope.close();
+    }
+
+    @Test
+    public void cleartextSessionRequiresTheCurrentConnectorsServerSideGrant() {
+        givenAuthenticatedSession();
+        givenXsrfTokenStatus(XsrfTokenStatus.VALID);
+        when(this.request.isSecure()).thenReturn(false);
+        when(this.request.getLocalPort()).thenReturn(8123);
+        when(this.request.getHeader("X-Kura-HTTP-Session")).thenReturn("allowed");
+        whenAuthenticateIsCalled();
+        thenRequestIsNotAuthenticated();
+        when(this.request.getAttribute(SessionRestServiceConstants.HTTP_SESSION_PORT)).thenReturn(8443);
+        whenAuthenticateIsCalled();
+        thenRequestIsNotAuthenticated();
+        when(this.request.getAttribute(SessionRestServiceConstants.HTTP_SESSION_PORT)).thenReturn(8123);
+        whenAuthenticateIsCalled();
+        thenRequestIsAuthenticatedAs(IDENTITY_NAME);
     }
 
     @Test

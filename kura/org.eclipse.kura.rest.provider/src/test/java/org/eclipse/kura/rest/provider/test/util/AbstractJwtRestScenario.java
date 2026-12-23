@@ -79,6 +79,7 @@ public abstract class AbstractJwtRestScenario {
             ISSUING_SERVICE_TARGET, "(objectClass=org.eclipse.kura.security.token.TokenIssuingService)", //
             VERIFICATION_SERVICE_TARGET, DEFAULT_VERIFICATION_SERVICE_TARGET);
 
+    protected final Dictionary<String, Object> httpProperties = new Hashtable<>();
     private JsonObject tokenPair;
     private String accessToken;
     private String refreshToken;
@@ -119,6 +120,9 @@ public abstract class AbstractJwtRestScenario {
         this.rest.setLoginBannerService(this.banner);
         ConfigurationAdmin configuration = mock(ConfigurationAdmin.class);
         when(configuration.listConfigurations(anyString())).thenReturn(new Configuration[0]);
+        Configuration http = mock(Configuration.class);
+        when(http.getProperties()).thenReturn(this.httpProperties);
+        when(configuration.getConfiguration("org.eclipse.kura.http.server.manager.HttpService", "?")).thenReturn(http);
         this.rest.setConfigurationAdmin(configuration);
         this.rest.bindTokenIssuingService(this.tokenServices.issuer);
         this.rest.bindTokenVerificationService(this.tokenServices.verifier);
@@ -157,6 +161,9 @@ public abstract class AbstractJwtRestScenario {
         this.server.setHandler(servlet);
         this.server.start();
         this.baseUrl = "http://127.0.0.1:" + connector.getLocalPort() + "/services/";
+        // The loopback HTTP fixture uses an ephemeral connector. Explicitly enable session tests on it.
+        options.put("allowed.ports", new Integer[] { connector.getLocalPort() });
+        this.rest.update(options);
         this.client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5))
                 .cookieHandler(this.cookies).build();
         assertEquals(200, request("GET", ProtectedResource.PATH + ProtectedResource.PING_PATH,
@@ -191,6 +198,7 @@ public abstract class AbstractJwtRestScenario {
     protected void givenTheRestServiceProperties(Map<String, Object> properties) {
         Map<String, Object> options = new HashMap<>(DEFAULT_JWT_CONFIGURATION);
         options.put(JWT_ENABLED, true);
+        options.put("allowed.ports", new Integer[] { URI.create(this.baseUrl).getPort() });
         options.putAll(properties);
         // Emulate DS reference arrival/removal; actual SCR target matching is a separate acceptance check.
         if (UNMATCHED_TARGET.equals(options.get(ISSUING_SERVICE_TARGET))) {

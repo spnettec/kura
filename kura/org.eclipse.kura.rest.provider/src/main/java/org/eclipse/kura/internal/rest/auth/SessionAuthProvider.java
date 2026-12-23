@@ -67,6 +67,11 @@ public class SessionAuthProvider implements AuthenticationProvider {
     public Optional<Principal> authenticate(final HttpServletRequest request,
             final ContainerRequestContext requestContext) {
 
+        // A cookie issued on another connector cannot opt this HTTP port into session authentication.
+        if (!RestSessionHelper.acceptsSession(request)) {
+            return Optional.empty();
+        }
+
         final AuditContext auditContext = AuditContext.currentOrInternal();
 
         final Optional<HttpSession> session = this.sessionHelper.getExistingSession(request);

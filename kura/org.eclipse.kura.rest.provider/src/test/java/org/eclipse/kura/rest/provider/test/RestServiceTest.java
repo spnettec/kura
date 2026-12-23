@@ -43,6 +43,58 @@ import jakarta.ws.rs.core.Context;
 public class RestServiceTest extends AbstractJwtRestScenario {
     private static final String LOGIN_BANNER_SERVICE_PID = "org.eclipse.kura.identity.LoginBannerService";
     private static final String PASSWORD_STRENGTH_VERIFICATION_SERVICE_PID = "org.eclipse.kura.identity.PasswordStrengthVerificationService";
+
+    @Test
+    public void advertiseOnlyCertificateConnectorsAllowedToCreateRestSessions() throws Exception {
+        int port = URI.create(this.baseUrl).getPort();
+        int clientAuth = port == 8444 || port == 8445 ? 9444 : 8444;
+        this.httpProperties.put("https.client.auth.ports", new Integer[] { clientAuth, clientAuth + 1 });
+        givenTheRestServiceProperties(Map.of("allowed.ports", new Integer[] { port, clientAuth }));
+        var result = sendRequest("GET", "session/v1/authenticationInfo", Map.of(), null);
+        assertEquals(200, result.statusCode());
+        var methods = Json.parse(result.body()).asObject();
+        assertTrue(methods.getBoolean("certificateAuthenticationEnabled", false));
+        assertEquals("[" + clientAuth + "]", methods.get("certificateAuthenticationPorts").toString());
+
+        givenTheRestServiceProperties(Map.of("allowed.ports", new Integer[] { port }));
+        result = sendRequest("GET", "session/v1/authenticationInfo", Map.of(), null);
+        assertEquals(200, result.statusCode());
+        methods = Json.parse(result.body()).asObject();
+        assertFalse(methods.getBoolean("certificateAuthenticationEnabled", true));
+        assertNull(methods.get("certificateAuthenticationPorts"));
+    }
+
+    @Test
+    public void httpSessionMustBeExplicitlyEnabledOnTheServerConnector() throws Exception {
+        final String policy = "session/v1/authenticationInfo";
+        final String login = "session/v1/login/password";
+        final String password = "{\"username\":\"admin\",\"password\":\"Admin-Password-1!\"}";
+        final Map<String, String> headers = Map.of("Content-Type", "application/json",
+                "X-Forwarded-Port", "8443", "X-Forwarded-Proto", "https", "X-Kura-HTTP-Session", "allowed");
+        final int port = URI.create(this.baseUrl).getPort();
+        for (Integer[] allowed : List.of(new Integer[] {}, new Integer[] { port == 8443 ? 8444 : 8443 })) {
+            givenTheRestServiceProperties(Map.of("allowed.ports", allowed));
+            final var denied = sendRequest("GET", policy, headers, null);
+            assertEquals(404, denied.statusCode());
+            assertTrue(denied.headers().firstValue("X-Kura-HTTP-Session").isEmpty());
+            assertEquals(404, sendRequest("POST", login, headers, password).statusCode());
+            assertEquals(404, sendRequest("GET", "session/v1/xsrfToken", headers, null).statusCode());
+        }
+        givenTheRestServiceProperties(Map.of("allowed.ports", new Integer[] { port }));
+        final var enabled = sendRequest("GET", policy, Map.of(), null);
+        assertEquals(200, enabled.statusCode());
+        assertEquals("allowed", enabled.headers().firstValue("X-Kura-HTTP-Session").orElseThrow());
+        assertEquals(200, sendRequest("POST", login, headers, password).statusCode());
+        final String token = Json.parse(sendRequest("GET", "session/v1/xsrfToken", Map.of(), null).body())
+                .asObject().getString("xsrfToken", "");
+        assertFalse(token.isBlank());
+        final var xsrf = Map.of("X-XSRF-Token", token);
+        assertEquals(200, sendRequest("GET", "jwttest/assets", xsrf, null).statusCode());
+        givenTheRestServiceProperties(Map.of("allowed.ports", new Integer[] {}));
+        assertEquals(404, sendRequest("GET", "session/v1/currentIdentity", xsrf, null).statusCode());
+        assertEquals(401, sendRequest("GET", "jwttest/assets", xsrf, null).statusCode());
+    }
+
     @Test
     public void shouldReturnNotFoundIfNoServiceIsRegistered() throws Exception {
 
