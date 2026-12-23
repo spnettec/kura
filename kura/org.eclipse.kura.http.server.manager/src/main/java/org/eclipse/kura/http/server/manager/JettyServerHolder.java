@@ -24,6 +24,7 @@ import java.util.EnumSet;
 import java.util.EventListener;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -227,7 +228,17 @@ public class JettyServerHolder {
 
             ((HttpConnectionFactory) factory).getHttpConfiguration().setSendServerVersion(false);
         }
-        addCustomizer(serverConnector, new ForwardedRequestCustomizer());
+        // Keep same-scheme proxy metadata, but never let forwarded headers change the transport
+        // used by servlet and REST login checks. TLS is established by the connector itself.
+        final ForwardedRequestCustomizer proxy = new ForwardedRequestCustomizer();
+        addCustomizer(serverConnector, (request, responseHeaders) -> {
+            final Request forwarded = proxy.customize(request, responseHeaders);
+            if (forwarded.isSecure() != request.isSecure()
+                    || !Objects.equals(forwarded.getHttpURI().getScheme(), request.getHttpURI().getScheme())) {
+                return request;
+            }
+            return forwarded;
+        });
     }
 
     private void addCustomizer(final ServerConnector connector, final Customizer customizer) {

@@ -141,6 +141,41 @@ class HttpServiceTest {
     }
 
     @Test
+    void forwardedMetadataCannotChangeConnectorSecurity() throws Exception {
+        invoke("setDispatcherServlet", HttpServlet.class, new HttpServlet() {
+            @Override
+            protected void doGet(HttpServletRequest request, HttpServletResponse response) {
+                response.setHeader("Transport", request.getScheme() + "/" + request.isSecure());
+                response.setHeader("Connector", Integer.toString(request.getLocalPort()));
+                response.setHeader("Client", request.getRemoteAddr());
+                response.setStatus(204);
+            }
+        });
+        createKeystore(false);
+        configure(Map.of("http.ports", new Integer[] { 0 }));
+        int port = connector(0).getLocalPort();
+        URL url = URI.create("http://127.0.0.1:" + port + "/").toURL();
+        for (var headers : List.of(Map.of("X-Forwarded-Proto", "https", "X-Forwarded-Port", "443"),
+                Map.of("Forwarded", "proto=https"), Map.of("X-Forwarded-For", "192.0.2.1"))) {
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+            try {
+                connection.setConnectTimeout(3000);
+                connection.setReadTimeout(3000);
+                connection.setRequestProperty("Connection", "close");
+                headers.forEach(connection::setRequestProperty);
+                assertEquals(204, connection.getResponseCode());
+                assertEquals("http/false", connection.getHeaderField("Transport"));
+                assertEquals(Integer.toString(port), connection.getHeaderField("Connector"));
+                if (headers.containsKey("X-Forwarded-For")) {
+                    assertEquals("192.0.2.1", connection.getHeaderField("Client"));
+                }
+            } finally {
+                connection.disconnect();
+            }
+        }
+    }
+
+    @Test
     void repeatedKeystoreInjectionDuringStartupDoesNotOpenAnotherServer() throws Exception {
         int port;
         try (ServerSocket socket = new ServerSocket(0)) {
