@@ -11,9 +11,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.security.DigestInputStream;
 import java.security.DigestOutputStream;
 import java.security.MessageDigest;
@@ -92,10 +94,14 @@ final class SnapshotDelta {
         return hash.digest();
     }
 
-    private static InputStream open(Path path) throws IOException {
+    private static void requireRegular(Path path) throws IOException {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
             throw new IOException("Snapshot is not a regular file: " + path);
         }
+    }
+
+    private static InputStream open(Path path) throws IOException {
+        requireRegular(path);
         return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
     }
 
@@ -106,10 +112,22 @@ final class SnapshotDelta {
         try (InputStream in = open(path(directory, id))) {
             data = in.readNBytes(LIMIT + 1);
         }
-        if (data.length <= HEADER + HASH || data.length > LIMIT) {
+        var header = checkedHeader(data, data.length, id);
+        return new Frame(header.baseId(), header.distance(), header.baseHash(), digest().digest(data),
+                new ByteArrayInputStream(data, HEADER, data.length - HEADER - HASH));
+    }
+
+    private record Header(long baseId, int distance, byte[] baseHash) { }
+
+    private static int checkedSize(long size) throws IOException {
+        if (size <= HEADER + HASH || size > LIMIT) {
             throw new IOException("Invalid delta size");
         }
-        ByteBuffer b = ByteBuffer.wrap(data);
+        return (int) size;
+    }
+
+    private static Header checkedHeader(byte[] data, int length, long id) throws IOException {
+        ByteBuffer b = ByteBuffer.wrap(data, 0, checkedSize(length));
         if (b.getLong() != MAGIC || b.getLong() != id) {
             throw new IOException("Unknown delta format or wrong snapshot ID");
         }
@@ -121,14 +139,35 @@ final class SnapshotDelta {
         byte[] baseHash = new byte[HASH];
         b.get(baseHash);
         byte[] checksum = new byte[HASH];
-        b.position(data.length - HASH).get(checksum);
+        b.position(length - HASH).get(checksum);
         MessageDigest hash = digest();
-        hash.update(data, 0, data.length - HASH);
+        hash.update(data, 0, length - HASH);
         if (!MessageDigest.isEqual(checksum, hash.digest())) {
             throw new IOException("Delta checksum mismatch");
         }
-        return new Frame(base, distance, baseHash, digest().digest(data),
-                new ByteArrayInputStream(data, HEADER, data.length - HEADER - HASH));
+        return new Header(base, distance, baseHash);
+    }
+
+    // One scratch array per retention pass. Check the entire frame on every
+    // read, but only expose its base ID. No payload or digest escapes the pass.
+    static final class RetainedBases {
+        private byte[] scratch = new byte[0];
+
+        long read(Path directory, long id) throws IOException {
+            Path file = path(directory, id);
+            requireRegular(file);
+            try (var channel = Files.newByteChannel(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+                int size = checkedSize(channel.size());
+                if (this.scratch.length < size) {
+                    this.scratch = new byte[Math.min(LIMIT, 2 * Integer.highestOneBit(size - 1))];
+                }
+                InputStream in = Channels.newInputStream(channel);
+                if (in.readNBytes(this.scratch, 0, size) != size || in.read() != -1) {
+                    throw new IOException("Delta size changed during retention");
+                }
+                return checkedHeader(this.scratch, size, id).baseId();
+            }
+        }
     }
 
     @FunctionalInterface

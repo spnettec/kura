@@ -230,6 +230,77 @@ class SnapshotDeltaTest {
     }
 
     @Test
+    void retentionChecksEachCompleteFrameEvenWhenReusingALargerBuffer() throws Exception {
+        var base = seed(Map.of("x", 1));
+        var reader = new SnapshotDelta.RetainedBases();
+        Path file = SnapshotDelta.path(this.dir, 2);
+        // Include an exact power of two, a growing frame and a much smaller one.
+        for (int length : new int[] { 65536, 65537, 4 * 1024 * 1024, 93 }) {
+            var frame = base.prepare(2, 4, xml(Map.of("x", 2)), (out, changes) -> {
+                try { out.write(new byte[length - 92]); } catch (IOException e) { throw new AssertionError(e); }
+            });
+            assertEquals(length, frame.bytes().length);
+            Files.write(file, frame.bytes());
+            assertEquals(1, reader.read(this.dir, 2));
+            assertEquals(SnapshotDelta.read(this.dir, 2).baseId(), reader.read(this.dir, 2));
+            frame.bytes()[length - 33] ^= 1;
+            Files.write(file, frame.bytes());
+            assertThrows(IOException.class, () -> reader.read(this.dir, 2));
+        }
+        Files.write(file, new byte[92]);
+        assertThrows(IOException.class, () -> reader.read(this.dir, 2));
+        try (var channel = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.WRITE)) {
+            channel.position(4 * 1024 * 1024);
+            channel.write(java.nio.ByteBuffer.wrap(new byte[1]));
+        }
+        assertThrows(IOException.class, () -> reader.read(this.dir, 2));
+    }
+
+    @Test
+    void retentionRejectsAFrameThatMovedOrBecameALink() throws Exception {
+        var base = seed(Map.of("x", 1));
+        write(base, 2, 4, Map.of("x", 2), new AtomicReference<>());
+        var reader = new SnapshotDelta.RetainedBases();
+        Path file = SnapshotDelta.path(this.dir, 2);
+        Path moved = Files.move(file, SnapshotDelta.path(this.dir, 3));
+        assertThrows(IOException.class, () -> reader.read(this.dir, 3));
+        if (java.io.File.separatorChar == '/') {
+            Files.createSymbolicLink(file, moved);
+            assertThrows(IOException.class, () -> reader.read(this.dir, 2));
+        }
+    }
+
+    @Test
+    void retentionKeepsAllCandidateXmlIfALaterDeltaIsCorrupt() throws Exception {
+        var base = seed(Map.of("x", 1));
+        var expired = write(base, 2, 4, Map.of("x", 2), new AtomicReference<>());
+        Files.writeString(this.dir.resolve("snapshot_3.xml"), "independent");
+        write(expired.next(), 4, 4, Map.of("x", 4), new AtomicReference<>());
+        var last = write(base, 5, 4, Map.of("x", 5), new AtomicReference<>());
+        Path delta = SnapshotDelta.path(this.dir, 5);
+        Files.write(delta, new byte[] { 1, 2, 3 });
+        var core = new ConfigurationServiceImpl();
+        var system = mock(SystemService.class);
+        when(system.getKuraSnapshotsDirectory()).thenReturn(this.dir.toString());
+        when(system.getKuraSnapshotsCount()).thenReturn(2);
+        core.setSystemService(system);
+        var gc = ConfigurationServiceImpl.class.getDeclaredMethod("garbageCollectionOldSnapshots");
+        gc.setAccessible(true);
+        gc.invoke(core);
+        // Even with no snapshot zero, a corrupt retained overlay may need either XML.
+        assertEquals(Set.of(1L, 3L, 4L, 5L), core.getSnapshots());
+        Files.write(delta, last.bytes());
+        gc.invoke(core);
+        assertEquals(Set.of(1L, 4L, 5L), core.getSnapshots());
+        Files.writeString(this.dir.resolve("snapshot_6.xml"), "newer");
+        gc.invoke(core);
+        assertEquals(Set.of(1L, 5L, 6L), core.getSnapshots());
+        Files.writeString(this.dir.resolve("snapshot_7.xml"), "latest");
+        gc.invoke(core);
+        assertEquals(Set.of(6L, 7L), core.getSnapshots());
+    }
+
+    @Test
     void retentionPinsOnlyTheRequiredBaseAndGuardCannotAdmitAnOlderXml() throws Exception {
         Files.writeString(this.dir.resolve("snapshot_0.xml"), "seed");
         var base = seed(Map.of("x", 1));

@@ -2891,24 +2891,29 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         int limit = Math.max(2, this.systemService.getKuraSnapshotsCount());
         if (ids.size() <= limit) { return; }
         Path directory = Path.of(getSnapshotsDirectory());
-        Set<Long> protectedBases = new HashSet<>();
-        // Remove obsolete overlays first. A retained overlay may pin one extra
-        // checkpoint beyond the logical history limit, including with count=2.
-        int slots = limit - (ids.contains(0L) ? 1 : 0);
-        Set<Long> keep = ids.descendingSet().stream().limit(slots).collect(Collectors.toSet());
+        // A retained delta may pin a checkpoint beyond the logical history limit.
+        // Walk from oldest to newest. Only inspect the retained suffix while
+        // there is still an expired XML file that could be removed.
+        int expired = ids.size() - limit;
+        Set<Long> candidates = new LinkedHashSet<>();
+        var bases = new SnapshotDelta.RetainedBases();
         for (long sid : ids) {
+            if (sid == 0) { continue; }
+            if (expired == 0 && candidates.isEmpty()) { return; }
             Path delta = SnapshotDelta.path(directory, sid);
-            if (!Files.exists(delta, LinkOption.NOFOLLOW_LINKS)) { continue; }
             try {
-                if (!keep.contains(sid) && Files.deleteIfExists(delta)) { continue; }
-                protectedBases.add(SnapshotDelta.read(directory, sid).baseId());
+                if (expired > 0) {
+                    expired--;
+                    if (!Files.deleteIfExists(delta)) { candidates.add(sid); }
+                } else if (!Files.notExists(delta, LinkOption.NOFOLLOW_LINKS)) {
+                    candidates.remove(bases.read(directory, sid));
+                }
             } catch (IOException e) {
                 logger.warn("Retaining XML checkpoints: cannot inspect or remove {}", delta, e);
                 return;
             }
         }
-        for (long sid : ids) {
-            if (sid == 0 || keep.contains(sid) || protectedBases.contains(sid)) { continue; }
+        for (long sid : candidates) {
             try {
                 Files.deleteIfExists(getSnapshotFile(sid).toPath());
             } catch (IOException e) {
