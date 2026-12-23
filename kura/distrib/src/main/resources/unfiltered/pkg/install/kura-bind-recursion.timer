@@ -1,0 +1,10 @@
+[Unit]
+Description=Recheck standalone BIND upstream routes after network changes
+
+[Timer]
+OnBootSec=25s
+OnUnitInactiveSec=90s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

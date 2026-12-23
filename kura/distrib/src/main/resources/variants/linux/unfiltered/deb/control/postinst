@@ -586,6 +586,11 @@ function postInstall {
     systemctl daemon-reload >> ${LOG} 2>&1 || return 1
     systemctl enable --now kura-key-service.socket >> ${LOG} 2>&1 || return 1
     systemctl enable --now kura-key-recovery.service >> ${LOG} 2>&1 || return 1
+    # Optional independent resolver setup. Never start, enable or restart a
+    # site DNS service as a side effect of installing Core.
+    if ! systemctl enable --now kura-bind-recursion.service kura-bind-recursion.timer >> "${LOG}" 2>&1; then
+        echo "WARNING: check journalctl -u kura-bind-recursion before relying on DNS optimization" >&2
+    fi
     if systemctl is-active --quiet kura-management-agent-v2.service; then
         systemctl start kura-snapshot-validation.socket >> "${LOG}" 2>&1 || return 1
     fi

@@ -37,6 +37,7 @@ bin/
 !/kura/distrib/src/main/resources/unfiltered/pkg/bin/
 /kura/distrib/src/main/resources/unfiltered/pkg/bin/*
 !/kura/distrib/src/main/resources/unfiltered/pkg/bin/kura_startup_cache.py
+!/kura/distrib/src/main/resources/unfiltered/pkg/bin/kura_bind_recursion.py
 +# IntelliJ Idea
 .idea/
 *.iml

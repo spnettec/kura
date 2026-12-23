@@ -1,0 +1,39 @@
+[Unit]
+Description=Select upstream IP families for standalone BIND recursion
+After=network.target
+Before=named.service
+ConditionFileIsExecutable=/usr/sbin/named
+ConditionFileIsExecutable=/usr/bin/named-checkconf
+ConditionPathExists=/etc/bind/named.conf
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+SupplementaryGroups=bind
+ExecStart=/usr/bin/python3 -I -B /usr/libexec/kura-bind-recursion/kura_bind_recursion.py apply
+StateDirectory=kura-bind-recursion
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=-/etc/bind
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryMax=128M
+TasksMax=24
+TimeoutStartSec=40s
+
+[Install]
+WantedBy=named.service
