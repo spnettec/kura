@@ -94,14 +94,27 @@ class PreparationSystemdTest(unittest.TestCase):
         self.command('dpkg-deb', '--extract', OPTIONS.package, '/')
         homes = list(Path('/opt/eclipse').glob('kura_*/libexec/key-backup/manifest.json'))
         self.assertEqual(1, len(homes))
-        Path('/opt/eclipse/kura').symlink_to(homes[0].parents[2].name)
-        self.home = Path('/opt/eclipse/kura').resolve(strict=True)
+        logical = Path('/opt/eclipse/kura')
+        # New debs provide an empty mount point. Do not remove any extracted data.
+        if os.path.lexists(logical):
+            self.assertFalse(logical.is_symlink())
+            logical.rmdir()
+        logical.symlink_to(homes[0].parents[2].name)
+        self.home = logical.resolve(strict=True)
         self.assertEqual(Path('/opt/eclipse'), self.home.parent)
         sys.path.insert(0, str(self.home / 'bin'))
         import kura_key_service as service
         import kura_key_service_lifecycle as lifecycle
         self.service = service
-        for unit in getattr(lifecycle, "NATIVE_VALIDATION_UNITS", lifecycle.UNITS):
+        # Older packages only published the validation or legacy key service subset.
+        units = getattr(lifecycle, "NATIVE_MAIN_UNITS",
+                        getattr(lifecycle, "NATIVE_VALIDATION_UNITS", lifecycle.UNITS))
+        # A modern worker checks the exact packaged Main unit before creating
+        # any generation. It must remain inactive throughout this test.
+        self.modern = hasattr(lifecycle, 'NATIVE_MAIN_UNITS')
+        if self.modern:
+            units = (*units, 'kura.service')
+        for unit in units:
             target = Path('/lib/systemd/system') / unit
             self.assertFalse(os.path.lexists(target))
             shutil.copyfile(self.home / 'install' / unit, target)
@@ -125,10 +138,14 @@ class PreparationSystemdTest(unittest.TestCase):
         self.put(self.credentials / 'provisioned.json', encode(dict(
             schema=1, origin='fresh', legacyKey=False, keySha256=self.source['keySha256'], unitDigests=[])))
         self.put(self.credentials / '.provision.lock', b'')
-        self.put(self.state / 'admission.lock', b'')
         self.put(self.state / 'journal.key', secrets.token_bytes(32))
-        lifecycle.Lifecycle().no_overrides()
-        lifecycle.Lifecycle().assets()
+        policy = lifecycle.Lifecycle()
+        policy.initialize()
+        policy.no_overrides()
+        if self.modern:
+            policy.assets(generation_binding=True)
+        else:
+            policy.assets()
         self.command('systemctl', 'daemon-reload')
         self.command('systemctl', 'start', 'kura-key-service.socket')
         self.before_credentials = self.files(self.credentials)
@@ -137,11 +154,24 @@ class PreparationSystemdTest(unittest.TestCase):
         identity = str(uuid.uuid4())
         marker = Path('/run/key-preparation-original-ids.json')
         ids = json.loads(marker.read_bytes()) if marker.exists() else []
-        ids.append(dict(operationId=identity, action=action))
+        record = dict(operationId=identity, action=action)
+        request = dict(schema=1, action=action, operationId=identity, **fields)
+        if hasattr(self.service, 'sender_mutation') and self.service.sender_mutation(request):
+            realm = rpc(dict(schema=1, action='gwt-sender-namespace'))['namespaceSha256']
+            record.update(admissionId=str(uuid.uuid4()), namespaceSha256=realm)
+        ids.append(record)
         # The owning runner retains this new fixture on any subsequent failure.
         marker.write_bytes(encode(ids))
-        response = rpc(dict(schema=1, action=action, operationId=identity, **fields))
-        self.assertEqual('SUCCEEDED', response.get('state'), 'Inspect the original record; never repeat this request')
+        if 'admissionId' in record:
+            frame = dict(schema=1, action='sender-reserve', source='local-admin', request=request,
+                         admissionId=record['admissionId'], namespaceSha256=record['namespaceSha256'])
+            reserved = rpc(frame)
+            self.assertEqual('RESERVED', reserved.get('state'), reserved.get('error'))
+            self.assertIs(True, reserved.get('newlyReserved'))
+            request = dict(frame, action='sender-command')
+        response = rpc(request)
+        self.assertEqual('SUCCEEDED', response.get('state'),
+                         f"{response.get('error')}: inspect the original record, never repeat this request")
         self.assertEqual(identity, response['operationId'])
         return response
 
@@ -220,7 +250,13 @@ class PreparationSystemdTest(unittest.TestCase):
         self.assertTrue(all(row['state'] == 'CANCELLED' for row in page['entries'] + tail['entries']))
         self.assertEqual(self.before_credentials, self.files(self.credentials))
         self.assertEqual([], list((self.state / 'startups').iterdir()))
-        self.assertFalse(Path('/lib/systemd/system/kura.service').exists())
+        if self.modern:
+            self.assertEqual('inactive', self.command('systemctl', 'show', '-p', 'ActiveState',
+                                                       '--value', 'kura.service').strip())
+            self.assertEqual('0', self.command('systemctl', 'show', '-p', 'InactiveExitTimestampMonotonic',
+                                                '--value', 'kura.service').strip())
+        else:
+            self.assertFalse(Path('/lib/systemd/system/kura.service').exists())
         self.assertEqual(5, len(list((self.state / 'operations').iterdir())))
         self.command('systemctl', 'stop', 'kura-key-service.service', 'kura-key-service.socket')
         print('PREPARATION_SYSTEMD_OK ' + json.dumps(dict(

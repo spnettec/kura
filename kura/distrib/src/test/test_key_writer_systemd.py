@@ -39,7 +39,8 @@ class SystemdWriterTest(unittest.TestCase):
         destinations = ['/opt/eclipse/kura', '/etc/kura', '/var/lib/kura-key-service',
                         '/etc/systemd/system/kura.service.d', '/etc/systemd/system/kura-lease-probe.service',
                         '/run/kura-key-service']
-        destinations += ['/lib/systemd/system/' + n for n in (*getattr(package.lifecycle, "NATIVE_VALIDATION_UNITS", package.lifecycle.UNITS), 'kura.service')]
+        units = (*package.lifecycle.NATIVE_MAIN_UNITS, 'kura.service')
+        destinations += ['/lib/systemd/system/' + name for name in units]
         self.assertFalse(any(os.path.lexists(p) for p in destinations), 'Existing Kura files or state must never be adopted or changed')
         writer.WriterLeaseTest.setUp(self)
         self.policy.leave()
@@ -53,7 +54,7 @@ class SystemdWriterTest(unittest.TestCase):
         self.home.parent.chmod(0o755)
         for path in [self.home, *self.home.rglob('*')]:
             path.chmod(0o755 if path.is_dir() else 0o644)
-        for name in (*getattr(package.lifecycle, "NATIVE_VALIDATION_UNITS", package.lifecycle.UNITS), 'kura.service'):
+        for name in units:
             self.copy(self.root / 'lib/systemd/system' / name, Path('/lib/systemd/system') / name)
         self.command('/usr/sbin/groupadd', '--system', 'kura-key-control')
         self.command('/usr/sbin/useradd', '--system', '--user-group', '--no-create-home',
@@ -93,6 +94,8 @@ KillMode=control-group
                 values = [line for line in source_unit if line.startswith(setting)]
                 self.assertEqual(1, len(values))
                 unit = unit.replace(setting+'\n', values[0]+'\n')
+            # Simulate the legacy capability-bearing unit. The launcher must still
+            # enable NoNewPrivs before it hands the writer lease to the JVM.
             unit = unit.replace('NoNewPrivileges=true', 'NoNewPrivileges=false')
             wrapper = self.home / 'libexec/exec-lease-probe.py'
             wrapper.write_text('import json, os, sys\n'
@@ -135,7 +138,7 @@ KillMode=control-group
         self.assertGreater(registration['uid'], 0)
         status = dict(line.split(':', 1) for line in Path('/proc', str(pid), 'status').read_text().splitlines() if ':' in line)
         self.assertEqual(CORE_CAPABILITIES, int(status['CapEff'].strip(), 16) != 0)
-        self.assertEqual('0' if CORE_CAPABILITIES else '1', status['NoNewPrivs'].strip())
+        self.assertEqual('1', status['NoNewPrivs'].strip())
         mounts = Path('/proc', str(pid), 'mountinfo').read_text().splitlines()
         actual = Path('/proc', str(pid), 'root/run/kura-key-service')
         self.assertTrue(os.statvfs(actual).f_flag & os.ST_RDONLY,
