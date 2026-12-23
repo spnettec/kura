@@ -11,9 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
-import socket
 import stat
-import struct
 import sys
 import unittest
 import uuid
@@ -56,17 +54,6 @@ class InstalledPublicationRecoveryTest(unittest.TestCase):
         path.write_bytes(json.dumps(items).encode())
         return identity
 
-    def raw_rpc(self, request):
-        data = self.service.encode(request)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(75)
-            stream.connect(self.service.SOCKET)
-            stream.sendall(struct.pack('!I', len(data)) + data)
-            stream.shutdown(socket.SHUT_WR)
-            response = self.service.decode(self.service.read_frame(stream))
-            self.assertEqual(b'', stream.recv(1))
-        return response  # One dispatch. A lost original response is never retried.
-
     def test_actual_partial_publication_continues_original_without_stop_or_start_redispatch(self):
         key_path = Path('/etc/kura/credentials/kura_encryption_key')
         # The disposable self-bind preserves the original inode/content while
@@ -99,11 +86,10 @@ class InstalledPublicationRecoveryTest(unittest.TestCase):
                              verificationId=verification, expectedRingSha256=prepared['generation']['ringSha256']))
         self.assertEqual(int(observed['pid']), plan['corePid'])
         publication = self.original('generation-publish')
-        reply = self.raw_rpc(dict(schema=1, action='generation-publish', operationId=publication,
-                                  preparationId=preparation, verificationId=verification,
-                                  expectedRingSha256=prepared['generation']['ringSha256'],
-                                  expectedCohortSha256=plan['cohortSha256']))
-        self.assertEqual('UNKNOWN', reply.get('error'))
+        self.rpc(dict(schema=1, action='generation-publish', operationId=publication,
+                      preparationId=preparation, verificationId=verification,
+                      expectedRingSha256=prepared['generation']['ringSha256'],
+                      expectedCohortSha256=plan['cohortSha256']), expected_error='UNKNOWN')
         original = self.rpc(dict(schema=1, action='operation-read', operationId=publication))
         self.assertEqual('UNKNOWN', original['state'])
         self.assertEqual(old_key, self.metadata(key_path))
@@ -140,10 +126,9 @@ class InstalledPublicationRecoveryTest(unittest.TestCase):
         self.assertEqual(old_key['sha256'], self.metadata(directory / 'source-active-key')['sha256'])
         self.assertEqual('0', self.run_command(['systemctl', 'show', 'kura.service', '-p', 'MainPID', '--value']).strip())
         self.assertEqual(key_pid, self.run_command(['systemctl', 'show', 'kura-key-service.service', '-p', 'MainPID', '--value']).strip())
-        admission = self.raw_rpc(dict(schema=1, action='credential-start-admission',
-                                      keySha256=prepared['generation']['activeKeySha256'],
-                                      ringSha256=prepared['generation']['ringSha256']))
-        self.assertEqual('GENERATION_START_REQUIRED', admission.get('error'))
+        self.rpc(dict(schema=1, action='credential-start-admission',
+                      keySha256=prepared['generation']['activeKeySha256'],
+                      ringSha256=prepared['generation']['ringSha256']), expected_error='GENERATION_START_REQUIRED')
         operations = list(Path('/var/lib/kura-key-service/operations').iterdir())
         self.assertEqual(3, len(operations))
         self.assertTrue(all(json.loads(path.read_bytes())['state'] == 'SUCCEEDED' for path in operations))

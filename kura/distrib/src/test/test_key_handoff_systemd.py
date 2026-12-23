@@ -111,10 +111,25 @@ class NativeHandoffSystemdTest(unittest.TestCase):
                        verificationId=verification, publicationId=publication, startOperationId=start,
                        expectedRingSha256=prepared['generation']['ringSha256'], expectedCohortSha256=cohort['cohortSha256'],
                        operator='owned-native-core-peer')
-        issued = self.core_call('create', request)
+        # All frames must originate in the registered JVM, including reservation.
+        namespace = self.core_call('namespace', dict(schema=1, action='gwt-sender-namespace'))
+        data = (self.home / 'data').resolve(strict=True)
+        identity = data.stat()
+        binding = self.core_call('bind', dict(namespace, action='gwt-sender-bind',
+                                               dataDirectory=str(data), dataUid=identity.st_uid,
+                                               dataDevice=str(identity.st_dev), dataInode=str(identity.st_ino)))
+        self.assertEqual('GWT_SENDER_BOUND', binding.pop('state', None), binding.get('error'))
+        envelope = dict(schema=1, action='gwt-bound-request', binding=binding, request=request)
+        frame = dict(schema=1, action='sender-reserve', source='gwt', admissionId=str(uuid.uuid4()),
+                     namespaceSha256=namespace['namespaceSha256'], request=envelope)
+        reserved = self.core_call('reserve', frame)
+        self.assertEqual('RESERVED', reserved.get('state'), reserved.get('error'))
+        self.assertIs(reserved.get('newlyReserved'), True)
+        issued = self.core_call('create', dict(frame, action='sender-command'))
         self.assertEqual('GRANT_RECORDED', issued.get('state'), issued.get('error'))
         token = issued['token']; self.assertFalse(issued['startupAuthorized'])
-        token_read = self.core_call('token', dict(schema=1, action='generation-handoff-token-read', handoffId=handoff))
+        token_read = self.core_call('token', dict(envelope, request=dict(
+            schema=1, action='generation-handoff-token-read', handoffId=handoff)))
         self.assertEqual(token, token_read['token'])
         authority = self.manager.handoff_component().load(handoff)
         self.assertEqual(core_pid, authority['owner']['pid'])

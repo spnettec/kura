@@ -145,16 +145,38 @@ class CoreGenerationTest(unittest.TestCase):
             with zipfile.ZipFile(self.home/roles[role]) as archive:
                 self.expected_classes[role] = hashlib.sha256(archive.read(name)).hexdigest()
 
-    def rpc(self, request, *, timeout=75):
-        data = self.service.encode(request)
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
-            stream.settimeout(timeout)
-            stream.connect(self.service.SOCKET)
-            stream.sendall(struct.pack('!I', len(data)) + data)
-            stream.shutdown(socket.SHUT_WR)
-            response = self.service.decode(self.service.read_frame(stream))
-            self.assertEqual(b'', stream.recv(1))
-        self.assertNotIn('error', response, 'Root refused: ' + str(response.get('error')))
+    def rpc(self, request, *, timeout=75, expected_error=None):
+        def exchange(frame):
+            data = self.service.encode(frame)
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stream:
+                stream.settimeout(timeout)
+                stream.connect(self.service.SOCKET)
+                stream.sendall(struct.pack('!I', len(data)) + data)
+                stream.shutdown(socket.SHUT_WR)
+                response = self.service.decode(self.service.read_frame(stream))
+                self.assertEqual(b'', stream.recv(1))
+                return response
+
+        if self.service.sender_mutation(request):
+            realm = exchange(dict(schema=1, action='gwt-sender-namespace'))['namespaceSha256']
+            admission = str(uuid.uuid4())
+            # Keep identifiers outside TemporaryDirectory on a lost response. No
+            # backup, passphrase or bearer is needed to look up the original.
+            with Path('/run/kura-generation-' + admission + '.json').open('x') as marker:
+                os.fchmod(marker.fileno(), 0o600)
+                json.dump(dict(admissionId=admission, namespaceSha256=realm, action=request['action'],
+                               operationId=request['operationId']), marker)
+            frame = dict(schema=1, action='sender-reserve', source='local-admin', admissionId=admission,
+                         namespaceSha256=realm, request=request)
+            reserved = exchange(frame)
+            self.assertEqual('RESERVED', reserved.get('state'), reserved.get('error'))
+            self.assertIs(reserved.get('newlyReserved'), True)
+            request = dict(frame, action='sender-command')
+        response = exchange(request)
+        if expected_error is None:
+            self.assertNotIn('error', response, 'Root refused: ' + str(response.get('error')))
+        else:
+            self.assertEqual(expected_error, response.get('error'))
         return response
 
     def wait_probe(self, previous=None):

@@ -21,7 +21,7 @@ public final class HandoffProbe implements BundleActivator {
         this.worker = new Thread(() -> {
             Path directory = Path.of("/opt/eclipse/kura/data/key-handoff-probe");
             try {
-                for (String name : new String[] {"create", "token"}) {
+                for (String name : new String[] {"namespace", "bind", "reserve", "create", "token"}) {
                     Path input = directory.resolve(name + ".request.json");
                     long deadline = System.nanoTime() + 120_000_000_000L;
                     while (!Files.isRegularFile(input) && System.nanoTime() < deadline) { Thread.sleep(50); }
