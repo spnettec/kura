@@ -9,6 +9,7 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.io.NotSerializableException;
 import java.io.ObjectInputStream;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Dictionary;
@@ -27,6 +28,36 @@ class FirstGenerationTest {
         var context = mock(BundleContext.class);
         when(context.getDataFile("store")).thenReturn(root.resolve("store").toFile());
         return new ConfigurationStore(mock(ConfigurationAdminFactory.class), context);
+    }
+
+    @Test
+    void onlyANewStoreSyncsItsParentAndReportsFailure() throws Exception {
+        var existing = Files.createDirectory(root.resolve("old"));
+        try (var first = mockStatic(FirstGeneration.class, CALLS_REAL_METHODS)) {
+            first.when(() -> FirstGeneration.syncDirectory(root)).thenThrow(new IOException("parent sync"));
+            assertFalse(FirstGeneration.createStore(existing.toFile()));
+            assertThrows(UncheckedIOException.class, () -> FirstGeneration.createStore(root.resolve("new").toFile()));
+            first.verify(() -> FirstGeneration.syncDirectory(root), times(1));
+        }
+    }
+
+    @Test
+    void directorySyncFailureKeepsTheVisiblePairAndOriginalToken() throws Exception {
+        var store = openStore();
+        var config = store.getFactoryConfiguration("wire", null, false, "pending");
+        var directory = root.resolve("store");
+        try (var first = mockStatic(FirstGeneration.class, CALLS_REAL_METHODS)) {
+            first.when(() -> FirstGeneration.syncDirectory(directory)).thenThrow(new IOException("directory sync"));
+            var failure = assertThrows(FirstGeneration.PublicationFailure.class,
+                    () -> config.update(new Hashtable<>(Map.of("port", 11))));
+            assertTrue(failure.marker.isFile());
+            assertTrue(Files.isRegularFile(Path.of(failure.marker + ".1")));
+        }
+        config.update(new Hashtable<>(Map.of("port", 12)));
+        try (var paths = Files.list(directory)) {
+            assertEquals(1, paths.filter(p -> p.toString().endsWith(".cfg")).count());
+        }
+        assertEquals(12, openStore().findConfiguration("wire~pending").getProperties().get("port"));
     }
 
     @Test

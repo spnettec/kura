@@ -115,7 +115,36 @@
                                          value="private final File store; private boolean freshStore;"/>
                                 <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
                                          encoding="UTF-8" failOnNoReplacements="true"
-                                         token="store.mkdir();" value="freshStore = store.mkdir();"/>
+                                         token="store.mkdir();" value="freshStore = FirstGeneration.createStore(store);"/>
+                                <!-- Preserve the upstream close contract on updates. Only the newly
+                                     created first generation opts into propagating a failed file sync. -->
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/reliablefile/ReliableFileOutputStream.java"
+                                         encoding="UTF-8" failOnNoReplacements="true">
+                                    <replacetoken>public File closeIntermediateFile() throws IOException {</replacetoken>
+                                    <replacevalue>public File closeIntermediateFile() throws IOException {
+        return closeIntermediateFile(false);
+    }
+
+    public File closeIntermediateFile(boolean requireSync) throws IOException {</replacevalue>
+                                </replace>
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/reliablefile/ReliableFileOutputStream.java"
+                                         encoding="UTF-8" failOnNoReplacements="true">
+                                    <replacetoken>((FileOutputStream) out).getFD().sync();
+&#9;&#9;&#9;} catch (IOException e) {</replacetoken>
+                                    <replacevalue>((FileOutputStream) out).getFD().sync();
+            } catch (IOException e) {
+                if (requireSync) { throw e; }</replacevalue>
+                                </replace>
+                                <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationImpl.java"
+                                         encoding="UTF-8" failOnNoReplacements="true">
+                                    <replacetoken>storageToken = configurationStore.saveConfiguration(pid, this, this.storageToken);</replacetoken>
+                                    <replacevalue>try {
+            storageToken = configurationStore.saveConfiguration(pid, this, this.storageToken);
+        } catch (FirstGeneration.PublicationFailure e) {
+            storageToken = e.marker;
+            throw e;
+        }</replacevalue>
+                                </replace>
                                 <replace file="${cm.sources}/org/eclipse/equinox/internal/cm/ConfigurationStore.java"
                                          encoding="UTF-8" failOnNoReplacements="true">
                                     <replacetoken>writeConfigurationFile(toFile, configProperties);</replacetoken>

@@ -217,7 +217,7 @@ WARN  Error creating configuration with pid: <pid> and factory pid: <factoryPid>
 
 | 本仓库模块 | Bundle-SymbolicName | 上游版本 | 定制 Bundle 版本 | 补丁范围 |
 |---|---|---|---|---|
-| `kura/org.eclipse.equinox.cm.yofc` | `org.eclipse.equinox.cm` | 1.6.400 | `1.6.400.yofc02` | `ConfigurationStore` 的 PID 预筛和新存储目录首次写入 |
+| `kura/org.eclipse.equinox.cm.yofc` | `org.eclipse.equinox.cm` | 1.6.400 | `1.6.400.yofc03` | `ConfigurationStore` 的 PID 预筛和首次写入，`ReliableFileOutputStream` 严格同步及 `ConfigurationImpl` 保留已发布的标记 |
 | `kura/org.apache.aries.spifly.yofc` | `org.apache.aries.spifly.dynamic.bundle` | 1.3.7 | `1.3.7.yofc01` | `ProviderBundleTrackerCustomizer` 查找脚本引擎描述符的快速路径 |
 
 升级时同时核对上游二进制、源码包、许可证和 MANIFEST。逐项对照 POM 的替换上下文与生成源码，保留 `failOnNoReplacements`。CM 还使用 Equinox 内部的 ReliableFile 接口。上游已覆盖相同需求时，先验证可移除的补丁，再同步调整发行包与运行集。
