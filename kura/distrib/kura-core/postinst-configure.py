@@ -78,6 +78,43 @@ def load_lifecycle(physical, expected):
     return module
 
 
+def merge_framework_config(previous, baseline, incoming):
+    """Apply new factory defaults without reserializing Java properties."""
+    if previous == baseline:
+        return incoming
+    if incoming == baseline:
+        return previous
+
+    def defaults(raw):
+        # Release templates use unique, single-line ASCII property names.
+        result = {}
+        for line in raw.splitlines():
+            if not line.strip() or line.lstrip().startswith((b'#', b'!')):
+                continue
+            key, eq, _ = line.partition(b'=')
+            if not eq or not re.fullmatch(rb'[\w.-]+', key) or key in result or line.endswith(b'\\'):
+                raise ValueError('Unsupported Core framework template')
+            result[key] = line
+        return result
+
+    old, new = defaults(baseline), defaults(incoming)
+    # Prepend new keys so an existing site override always wins, including
+    # escaped property names. Never interpret a continued value as a key.
+    result = [line + b'\n' for key, line in new.items() if key not in old]
+    continued = False
+    for physical in previous.splitlines(keepends=True):
+        line = physical.rstrip(b'\r\n')
+        comment = not continued and line.lstrip(b' \t\f').startswith((b'#', b'!'))
+        key = line.partition(b'=')[0]
+        if not continued and line == old.get(key):
+            if key in new:
+                result.append(new[key] + physical[len(line):])
+        else:
+            result.append(physical)
+        continued = not comment and (len(line) - len(line.rstrip(b'\\'))) % 2 == 1
+    return b''.join(result)
+
+
 class Configure:
     def __init__(self, api, policy, physical, version, manifest_sha, control_sha, repair_predecessor=None,
                  issued_layout=None):
@@ -625,6 +662,49 @@ class Configure:
         require(self.api.published_cohort_matches(publication['cohortSha256'], policy.generation_assets()),
                 'Restored launchers differ from the published generation')
 
+    def restore_framework_config(self, capture, copy, *, verify=False):
+        binding = capture.get('frameworkConfig')
+        if binding is None:
+            return
+        require, policy = self.api.require, self.policy
+        parked = copy / '.old-home'
+        require(self.package_identity(parked) == {k: capture['source'][k] for k in ('device', 'inode')},
+                'Original framework home changed')
+
+        def contents(path, expected):
+            data = policy.read(path, limit=1 << 20, private=False)
+            require(dict(**self.package_identity(path), sha256=hashlib.sha256(data).hexdigest()) == expected,
+                    'Original framework settings changed')
+            return data
+
+        prior = copy / '.framework-prior' if verify and capture.get('frameworkFences') else parked / 'framework'
+        previous = contents(prior / 'config.ini', binding['previous'])
+        baseline = (contents(prior / 'config.ini.dist', binding['baseline'])
+                    if binding['baseline'] else CORE_LEGACY_FRAMEWORK)
+        factory = policy.read(self.physical / 'framework/config.ini.dist', limit=1 << 20, private=False)
+        require(hashlib.sha256(factory).hexdigest() == binding['incomingSha256'],
+                'Incoming framework template changed')
+        merged = merge_framework_config(previous, baseline, factory)
+        require(len(merged) <= 1 << 20, 'Merged framework settings exceed the size limit')
+        target = self.physical / 'framework/config.ini'
+        current = policy.read(target, limit=1 << 20, private=False)
+        if current == merged:
+            return
+        require(not verify and current == factory, 'Unexpected incoming framework settings')
+        # Stage privately on the same filesystem and preserve the successor
+        # package's restricted code ownership, even on a configure retry.
+        info = target.lstat()
+        with tempfile.TemporaryDirectory(dir=copy) as temp:
+            staged = Path(temp) / 'config.ini'
+            with staged.open('xb') as stream:
+                stream.write(merged)
+                stream.flush()
+                os.fchown(stream.fileno(), info.st_uid, info.st_gid)
+                os.fchmod(stream.fileno(), stat.S_IMODE(info.st_mode))
+                os.fsync(stream.fileno())
+            os.replace(staged, target)
+        policy.sync(target.parent)
+
     def restore_framework_fences(self, original, copy, secret):
         # Run after setup and data restoration, while the original maintenance
         # fence still stops Main. A retry at READY skips those earlier writes.
@@ -636,6 +716,7 @@ class Configure:
         if not retained:
             self.api.require(not self.api.framework_fence_binding(self.policy, parked / 'framework'),
                              'Original framework fences have no paired upgrade capture')
+            self.restore_framework_config(capture, copy)
             return
         require = self.api.require
         self.paired_home()
@@ -671,6 +752,9 @@ class Configure:
                     and plan['context'] == context, 'Original framework handoff changed')
         else:
             require(not exchanged and not any(backup.iterdir()), 'Framework handoff destinations are occupied')
+            # The exchange inventory binds every incoming inode. Finish merging
+            # before creating it, never during a partially completed exchange.
+            self.restore_framework_config(capture, copy)
             plan = dict(context=context, prior=entries(original_dir), incoming=entries(factory))
             raw = self.body(original, 'framework-handoff', plan, secret)
             require(len(raw) <= 1 << 20, 'Framework handoff inventory exceeds the receipt size')
@@ -707,6 +791,7 @@ class Configure:
         self.policy.sync(self.physical)
         require(self.api.framework_fence_binding(self.policy, live) == retained,
                 'Original framework fences were not restored')
+        self.restore_framework_config(capture, copy, verify=True)
 
     def restore_package_history(self, original, mode, secret):
         if mode not in self.copies:

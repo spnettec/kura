@@ -504,6 +504,7 @@ def embed_configure_phases(control, assembly, repair_predecessor=None, issued=No
     manifest = json.loads((assembly/'libexec/key-backup/manifest.json').read_bytes())
     names = dict(CORE_CONFIGURE_HOME=assembly.name, CORE_CONFIGURE_REPAIR_PREDECESSOR=repair_predecessor,
                  CORE_CONFIGURE_VENDOR_UNITS=tuple(sorted(manifest['units'])), CORE_CONFIGURE_ISSUED_LAYOUT_PLAN=issued)
+    names['CORE_LEGACY_FRAMEWORK'] = Path(__file__).with_name('framework-legacy.ini').read_bytes()
     packages = assembly / 'packages'
     factory = {}
     for path in sorted(packages.iterdir()):
@@ -532,6 +533,9 @@ def embed_configure_phases(control, assembly, repair_predecessor=None, issued=No
 
 if __name__ == "__main__":
     require(len(sys.argv) == 5)
+    # Keep a versioned, unmodified baseline for the next in-place upgrade.
+    home = Path(sys.argv[1])
+    (home / 'framework/config.ini.dist').write_bytes((home / 'framework/config.ini').read_bytes())
     previous = os.environ.get('KURA_PUBLISHED_GENERATION_PREDECESSORS')
     predecessors = tuple(Path(path) for path in previous.split(os.pathsep)) if previous else ()
     prepare(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), predecessors)

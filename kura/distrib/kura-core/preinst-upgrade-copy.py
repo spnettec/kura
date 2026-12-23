@@ -64,6 +64,20 @@ class UpgradeCopy:
         require(len(secret) == 32)
         return binding, secret
 
+    def framework_config(self, physical):
+        # The old payload is moved out of dpkg's way before unpack, so a
+        # conffiles entry alone cannot protect local framework properties.
+        incoming = self.payload_files.get('framework/config.ini')
+        path = physical / 'framework/config.ini'
+        if not incoming or not os.path.lexists(path):
+            return None
+        def capture(file):
+            raw = self.policy.read(file, limit=1 << 20, private=False)
+            return dict(**self.identity(file), sha256=hashlib.sha256(raw).hexdigest())
+        baseline = physical / 'framework/config.ini.dist'
+        return dict(previous=capture(path), incomingSha256=incoming[1],
+                    baseline=capture(baseline) if os.path.lexists(baseline) else None)
+
     def installed_source(self):
         logical = self.base / 'kura'
         physical = logical.resolve(strict=True)
@@ -75,6 +89,9 @@ class UpgradeCopy:
         framework = self.api.framework_fence_binding(self.policy, physical / 'framework')
         if framework is not None:
             source['frameworkFences'] = framework
+        configuration = self.framework_config(physical)
+        if configuration is not None:
+            source['frameworkConfig'] = configuration
         runtime = physical / 'data'
         if physical == self.incoming and os.path.lexists(runtime):
             info = runtime.lstat()
@@ -203,7 +220,7 @@ class UpgradeCopy:
                     'Invalid original Core predecessor')
             binding['oldVersion'] = captured_old
         expected = dict(binding, source=source, logical=alias)
-        for field in ('packageHistoryDirectory', 'runtimeDataDirectory', 'frameworkFences'):
+        for field in ('packageHistoryDirectory', 'runtimeDataDirectory', 'frameworkFences', 'frameworkConfig'):
             if field in saved:
                 expected[field] = saved[field]
         require(hmac.compare_digest(raw, self.receipt(self.destination, expected, secret)),
@@ -230,6 +247,8 @@ class UpgradeCopy:
         require(len(originals) == 1, 'Original Core home is missing or ambiguous')
         require(self.api.framework_fence_binding(policy, originals[0] / 'framework') == saved.get('frameworkFences'),
                 'Original framework fences changed before payload handoff')
+        require(self.framework_config(originals[0]) == saved.get('frameworkConfig'),
+                'Original framework settings changed before payload handoff')
         if name != 'kura':
             logical = self.base / 'kura'
             require(logical.is_symlink() and logical.lstat().st_uid == policy.owner

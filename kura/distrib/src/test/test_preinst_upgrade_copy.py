@@ -43,12 +43,26 @@ class UpgradeCopyTest(unittest.TestCase):
                                         files={'install/payload': (len(payload), hashlib.sha256(payload).hexdigest())},
                                         controls=controls))
 
-    def framework_fixture(self):
+    settings = (b'kura.configuration.revision.large.pids=org.eclipse.kura.wire.WireAsset\n'
+                b'kura.snapshots.full.interval=20\n')
+
+    def framework_fixture(self, *, fenced=True, legacy=False):
         home = self.fixture.physical
         frame = home / 'framework'
-        for name in fixtures.lifecycle.FRAMEWORK_FENCES:
-            self.fixture.write(frame / name, b'owner')
-        self.fixture.write(frame / 'config.ini', b'old config')
+        if fenced:
+            for name in fixtures.lifecycle.FRAMEWORK_FENCES:
+                self.fixture.write(frame / name, b'owner')
+        old = b'osgi.framework=old.jar\n'
+        new = b'osgi.framework=new.jar\n'
+        if legacy:
+            old = new = module.with_name('framework-legacy.ini').read_bytes()
+            embedded = patch.object(postinst_tests.configure, 'CORE_LEGACY_FRAMEWORK', old, create=True)
+            embedded.start()
+            self.addCleanup(embedded.stop)
+        else:
+            self.fixture.write(home / 'framework/config.ini.dist', old)
+        self.copy.payload_files['framework/config.ini'] = (len(new), hashlib.sha256(new).hexdigest())
+        self.fixture.write(frame / 'config.ini', old + self.settings)
         self.fixture.write(frame / 'obsolete', b'old')
         binding = fixtures.lifecycle.framework_fence_binding(self.policy, frame)
         stage = self.copy.prepare()
@@ -59,13 +73,13 @@ class UpgradeCopyTest(unittest.TestCase):
             self.copy.publish(stage)
         with patch.object(self.policy, 'command', return_value='ActiveState=inactive\nMainPID=0\nControlPID=0\n'):
             self.copy.arrange_source(restore=False)
-        self.fixture.write(frame / 'config.ini', b'new config')
+        self.fixture.write(home / 'framework/config.ini.dist', new)
+        self.fixture.write(frame / 'config.ini', new, 0o640)
         self.fixture.write(frame / 'new', b'successor only')
         logical = self.copy.base / 'kura'
         if not logical.is_symlink():
             logical.symlink_to(home.name)
-        module = postinst_tests.configure
-        config = module.Configure(fixtures.lifecycle, self.policy, home, '6.0.0-2', '1' * 64, '2' * 64)
+        config = postinst_tests.configure.Configure(fixtures.lifecycle, self.policy, home, '6.0.0-2', '1' * 64, '2' * 64)
         secret = self.policy.read(self.policy.state / 'journal.key', limit=32)
         return frame, binding, lambda: config.restore_framework_fences(self.fence['id'], self.copy.destination, secret)
 
@@ -83,9 +97,53 @@ class UpgradeCopyTest(unittest.TestCase):
         restore()
         restore()
         self.assertEqual(binding, fixtures.lifecycle.framework_fence_binding(self.policy, frame))
-        self.assertEqual(b'new config', (frame / 'config.ini').read_bytes())
+        self.assertEqual(b'osgi.framework=new.jar\n' + self.settings, (frame / 'config.ini').read_bytes())
         self.assertTrue((frame / 'new').is_file())
         self.assertFalse((frame / 'obsolete').exists())
+
+    def test_only_unchanged_factory_lines_are_rebased(self):
+        merge = postinst_tests.configure.merge_framework_config
+        old = b'a=1\nb=2\nc=3\n'
+        new = b'a=4\nb=5\nd=6\n'
+        custom = b'# site\\\r\na=1\r\nb=9\nc=3\nvalue=\\\na=1\nd=8\n'
+        self.assertEqual(b'd=6\n# site\\\r\na=4\r\nb=9\nvalue=\\\na=1\nd=8\n', merge(custom, old, new))
+        self.assertEqual(custom, merge(custom, old, old))
+        self.assertEqual(new, merge(old, old, new))
+
+    def test_refuse_linked_settings_before_moving_the_original_home(self):
+        frame = self.fixture.physical / 'framework'
+        frame.mkdir(exist_ok=True)
+        settings = frame / 'config.ini'
+        self.copy.payload_files['framework/config.ini'] = (3, hashlib.sha256(b'x=1').hexdigest())
+        settings.symlink_to(self.original)
+        with self.assertRaises((OSError, fixtures.lifecycle.Refused)):
+            self.copy.prepare()
+        settings.unlink()
+        os.link(self.original, settings)
+        with self.assertRaises(fixtures.lifecycle.Refused):
+            self.copy.prepare()
+        self.assertFalse(self.copy.destination.exists())
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory handoff')
+    def test_legacy_config_without_agent_fences_survives_interrupted_retry(self):
+        frame, _, restore = self.framework_fixture(fenced=False, legacy=True)
+        with patch.object(postinst_tests.configure.os, 'fsync', side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                restore()
+        restore()
+        restore()
+        self.assertEqual(module.with_name('framework-legacy.ini').read_bytes() + self.settings,
+                         (frame / 'config.ini').read_bytes())
+        self.assertEqual(0o640, (frame / 'config.ini').stat().st_mode & 0o777)
+
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory handoff')
+    def test_refuse_modified_old_config_before_exchange(self):
+        frame, _, restore = self.framework_fixture()
+        old = self.copy.destination / '.old-home/framework/config.ini'
+        old.write_bytes(b'a=1\n')
+        with self.assertRaisesRegex(fixtures.lifecycle.Refused, 'Original framework settings changed'):
+            restore()
+        self.assertEqual(b'osgi.framework=new.jar\n', (frame / 'config.ini').read_bytes())
 
     @unittest.skipUnless(sys.platform == 'linux', 'Linux directory exchange')
     def test_framework_resume_while_parking_old_entries(self):
