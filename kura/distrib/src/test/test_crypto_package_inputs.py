@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: EPL-2.0
 """A stale consumer must fail distribution preparation before an unusable deb."""
+import ast
+import hashlib
 import importlib.util
 from pathlib import Path
 import stat
@@ -49,6 +51,31 @@ class CryptoPackageInputsTest(unittest.TestCase):
 
     def test_current_folded_contracts_are_accepted(self):
         self.assertEqual(2, len(self.verify()))
+
+    def test_retained_repair_and_upgrade_pin_the_same_final_controls(self):
+        guard = self.root / 'guard.py'
+        guard.write_text('pass\n')
+        previous = dict(postinstSha256='1' * 64, manifestSha256='2' * 64, packageVersion='1')
+        for predecessor in (None, previous):
+            with self.subTest(repair=bool(predecessor)):
+                for hook in ('postinst', 'prerm', 'postrm'):
+                    (self.root / hook).write_text('#!/bin/bash\n# ' + hook + '\n')
+                preinst = self.root / 'preinst'
+                preinst.write_text('#!/bin/bash\nraise RuntimeError("Kura upgrade copy was not embedded")\n'
+                                   'raise RuntimeError("Kura retained layout repair was not embedded")\n')
+                PREPARE.finalize_upgrade_controls(self.root, guard, self.assembly, predecessor)
+                fields = {line.split(' = ', 1)[0]: ast.literal_eval(line.split(' = ', 1)[1])
+                          for line in preinst.read_text().splitlines()
+                          if line.startswith(('_KURA_LAYOUT_REPAIR_POSTINST_SHA256 = ',
+                                              '_KURA_LAYOUT_REPAIR_PREDECESSOR = ',
+                                              '_KURA_EMBEDDED_UPGRADE_PAYLOAD = '))}
+                self.assertEqual(predecessor, fields['_KURA_LAYOUT_REPAIR_PREDECESSOR'])
+                pins = fields['_KURA_EMBEDDED_UPGRADE_PAYLOAD']['controls']
+                for hook in ('postinst', 'prerm', 'postrm'):
+                    actual = (self.root / hook).read_bytes()
+                    self.assertIn(b'KURA_FIREWALL_MAINTENANCE', actual)
+                    self.assertEqual(hashlib.sha256(actual).hexdigest(), pins[hook])
+                self.assertEqual(pins['postinst'], fields['_KURA_LAYOUT_REPAIR_POSTINST_SHA256'])
 
     def test_old_http_consumer_is_rejected(self):
         self.replace_jar(self.consumer, 'org.eclipse.kura.http.server.manager', imports='[1.2,2.0)')

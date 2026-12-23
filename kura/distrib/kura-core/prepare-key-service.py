@@ -339,12 +339,12 @@ def layout_repair_source():
                      for name in ('prelayout-repair.py', 'issued-layout-repair.py'))
 
 
-def embed_layout_repair(preinst, postinst, assembly, predecessor, issued=None):
+def embed_layout_repair(preinst, postinst_sha256, assembly, predecessor, issued=None):
     token = 'raise RuntimeError("Kura retained layout repair was not embedded")'
     content = preinst.read_text()
     require(content.count(token) == 1)
     names = dict(_KURA_LAYOUT_REPAIR_PREDECESSOR=predecessor, _KURA_LAYOUT_REPAIR_HOME=assembly.name,
-                 _KURA_LAYOUT_REPAIR_POSTINST_SHA256=hashlib.sha256(postinst.read_bytes()).hexdigest(),
+                 _KURA_LAYOUT_REPAIR_POSTINST_SHA256=postinst_sha256,
                  _KURA_ISSUED_LAYOUT_PLAN=issued)
     source = layout_repair_source()
     helper = ''.join(f'{key} = {value!r}\n' for key, value in names.items()) + source
@@ -352,21 +352,30 @@ def embed_layout_repair(preinst, postinst, assembly, predecessor, issued=None):
     preinst.write_text(content.replace(token, helper))
 
 
-def embed_upgrade_copy(preinst, assembly):
+def embed_upgrade_copy(preinst, assembly, controls):
     token = 'raise RuntimeError("Kura upgrade copy was not embedded")'
     source = Path(__file__).with_name('preinst-upgrade-copy.py').read_bytes()
     require(0 < len(source) <= 32768)
     compile(source, 'preinst-upgrade-copy.py', 'exec', dont_inherit=True)
     content = preinst.read_text()
     require(content.count(token) == 1)
-    controls = {}
-    for hook in ('postinst', 'prerm', 'postrm'):
-        with preinst.with_name(hook).open('rb') as stream:
-            controls[hook] = hashlib.file_digest(stream, 'sha256').hexdigest()
     data = dict(upgrade_payload(assembly), controls=controls)
     inputs = '_KURA_EMBEDDED_UPGRADE_PAYLOAD = ' + repr(data)
     helper = '_KURA_EMBEDDED_UPGRADE_COPY_SOURCE = ' + repr(source)
     preinst.write_text(content.replace(token, inputs + '\n' + helper))
+
+
+def finalize_upgrade_controls(directory, firewall_guard, assembly, predecessor, issued=None):
+    # Both preinst policies must recognize the exact postinst published by dpkg,
+    # including the firewall guard. The preinst itself is bound at runtime.
+    embed_firewall_guard(directory, firewall_guard)
+    controls = {}
+    for hook in ('postinst', 'prerm', 'postrm'):
+        with (directory / hook).open('rb') as stream:
+            controls[hook] = hashlib.file_digest(stream, 'sha256').hexdigest()
+    preinst = directory / 'preinst'
+    embed_layout_repair(preinst, controls['postinst'], assembly, predecessor, issued)
+    embed_upgrade_copy(preinst, assembly, controls)
 
 
 def embed_policy_readers(preinst,lifecycle,journal,manifest):
@@ -570,11 +579,8 @@ if __name__ == "__main__":
                                  predecessor, Path(reviewed)) if reviewed else None)
     control = assembly.parent/'filtered-control'
     embed_configure_phases(control/'postinst', assembly, predecessor, issued)
-    embed_layout_repair(control/'preinst', control/'postinst', assembly, predecessor, issued)
     for hook in ('preinst', 'prerm'):
-        embed_clock_guard(Path(sys.argv[1]).parent/'filtered-control'/hook)
-        embed_reboot_guard(Path(sys.argv[1]).parent/'filtered-control'/hook)
-    target = Path(sys.argv[1]).parent
-    embed_firewall_guard(target / 'filtered-control', target / 'native/package-maintenance.py')
-    # Bind the finalized installed control files. The preinst itself is bound at runtime.
-    embed_upgrade_copy(Path(sys.argv[1]).parent/'filtered-control/preinst', Path(sys.argv[1]))
+        embed_clock_guard(control / hook)
+        embed_reboot_guard(control / hook)
+    finalize_upgrade_controls(control, assembly.parent / 'native/package-maintenance.py',
+                              assembly, predecessor, issued)
