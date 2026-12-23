@@ -106,7 +106,10 @@ class ManagedCoreRecoveryTest(unittest.TestCase):
         self.manager=service.Manager();self.manager.generations()
         dropins=Path('/etc/systemd/system/kura.service.d');dropins.mkdir(mode=0o700,exist_ok=True)
         (dropins/'40-kura-key-generations.conf').write_bytes((self.home/'share/key-management/key-generations.conf').read_bytes())
-        args=Path('/etc/kura/managed-recovery-fixture/jvm.args')
+        # /etc/kura is private to root. Keep the fixture arguments group-readable
+        # without granting the JVM access to the credential directory.
+        args=Path('/etc/kura-managed-recovery-fixture/jvm.args')
+        self.assertFalse(os.path.lexists(args.parent))
         self.args_file(args,b'-XX:ActiveProcessorCount=2\n-XX:+UseSerialGC\n-Dosgi.startLevel=6\n-Dkura.tests.managed.phase=ordinary\n')
         (dropins/'60-managed-recovery-fixture.conf').write_text('[Service]\nRestart=no\nEnvironment=KURA_JVM_ARGS_FILE='+str(args)+'\n')
         self.run_command(['systemctl','daemon-reload'])
