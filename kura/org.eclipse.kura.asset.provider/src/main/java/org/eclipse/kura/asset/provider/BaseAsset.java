@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Hashtable;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -53,10 +54,14 @@ import org.eclipse.kura.channel.listener.ChannelEvent;
 import org.eclipse.kura.channel.listener.ChannelListener;
 import org.eclipse.kura.configuration.ComponentConfiguration;
 import org.eclipse.kura.configuration.ConfigurationService;
+import org.eclipse.kura.configuration.Password;
 import org.eclipse.kura.configuration.SelfConfiguringComponent;
+import org.eclipse.kura.configuration.metatype.AD;
+import org.eclipse.kura.configuration.metatype.Scalar;
 import org.eclipse.kura.core.configuration.ComponentConfigurationImpl;
 import org.eclipse.kura.core.configuration.metatype.Tad;
 import org.eclipse.kura.core.configuration.metatype.Tocd;
+import org.eclipse.kura.core.configuration.util.CollectionsUtil;
 import org.eclipse.kura.driver.Driver;
 import org.eclipse.kura.driver.PreparedRead;
 import org.eclipse.kura.internal.asset.provider.BaseAssetConfiguration;
@@ -318,31 +323,41 @@ public class BaseAsset implements Asset, SelfConfiguringComponent {
     @Override
     public ComponentConfiguration getConfiguration() throws KuraException {
 
-        final Map<String, Object> properties = new HashMap<>(this.config.getProperties());
+        final BaseAssetConfiguration current = this.config;
+        final Map<String, Object> properties = new HashMap<>(current.getProperties());
         REGISTRATION_PROPERTIES.forEach(properties::remove);
 
         final String componentName = properties.get(ConfigurationService.KURA_SERVICE_PID).toString();
 
-        Tocd ocd = this.config.getDefinition();
+        Tocd ocd = current.getDefinition();
 
         if (ocd == null) {
             ocd = getOCD();
         }
 
         // Dynamic driver PASSWORD descriptors describe CM-backed Strings/containers too.
-        java.util.Hashtable<String, Object> encodedPasswords = new java.util.Hashtable<>();
-        if (ocd.getAD() != null) {
-            for (org.eclipse.kura.configuration.metatype.AD ad : ocd.getAD()) {
+        // getAD() returns a copy. Only build a dictionary and index the descriptors
+        // for conversion when the driver actually supplied stored passwords.
+        List<AD> attributes = ocd.getAD();
+        Hashtable<String, Object> encodedPasswords = null;
+        if (attributes != null) {
+            for (AD ad : attributes) {
+                if (ad.getType() != Scalar.PASSWORD) {
+                    continue;
+                }
                 Object value = properties.get(ad.getId());
-                if (ad.getType() == org.eclipse.kura.configuration.metatype.Scalar.PASSWORD && value != null
-                        && !(value instanceof org.eclipse.kura.configuration.Password)
-                        && !(value instanceof org.eclipse.kura.configuration.Password[])
-                        && !org.eclipse.kura.core.configuration.util.CollectionsUtil.isPasswordCollection(value)) {
+                if (value != null && !(value instanceof Password) && !(value instanceof Password[])
+                        && !CollectionsUtil.isPasswordCollection(value)) {
+                    if (encodedPasswords == null) {
+                        encodedPasswords = new Hashtable<>();
+                    }
                     encodedPasswords.put(ad.getId(), value);
                 }
             }
         }
-        properties.putAll(org.eclipse.kura.core.configuration.util.CollectionsUtil.dictionaryToMap(encodedPasswords, ocd));
+        if (encodedPasswords != null) {
+            properties.putAll(CollectionsUtil.dictionaryToMap(encodedPasswords, ocd));
+        }
         ComponentConfigurationImpl result = new ComponentConfigurationImpl(componentName, ocd, properties);
         result.setLogicalPasswords(false);
         return result;

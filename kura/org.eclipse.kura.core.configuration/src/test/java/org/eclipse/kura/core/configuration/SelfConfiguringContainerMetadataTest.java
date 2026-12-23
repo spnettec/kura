@@ -13,6 +13,27 @@ import org.osgi.framework.ServiceReference;
 
 class SelfConfiguringContainerMetadataTest {
     @TempDir Path directory;
+
+    @Test
+    void everyMetatypeMatchesItsScalarAndEmptyArrayButRejectsUnrelatedValues() throws Exception {
+        Map<Tscalar, Object> values = Map.of(Tscalar.INTEGER, 1, Tscalar.STRING, "x", Tscalar.LONG, 1L,
+                Tscalar.SHORT, (short) 1, Tscalar.BYTE, (byte) 1, Tscalar.CHAR, 'x', Tscalar.BOOLEAN, true,
+                Tscalar.FLOAT, 1f, Tscalar.DOUBLE, 1d, Tscalar.PASSWORD, new Password("plain"));
+        try (var core = new RollbackConvergenceTest.Fixture(directory)) {
+            for (Tscalar type : Tscalar.values()) {
+                var sample = values.get(type);
+                var descriptor = new Tad();
+                descriptor.setType(type);
+                assertEquals(type.value(), descriptor.getType().value());
+                for (Object value : List.of(sample, java.lang.reflect.Array.newInstance(sample.getClass(), 0))) {
+                    provider(core, type, value);
+                    assertNotNull(core.getComponentConfiguration(RollbackPreflightTest.FIRST), type.name());
+                }
+                provider(core, type, type == Tscalar.STRING ? Boolean.FALSE : "wrong");
+                assertNull(core.getComponentConfiguration(RollbackPreflightTest.FIRST), type.name());
+            }
+        }
+    }
     @SuppressWarnings("unchecked")
     private void provider(RollbackConvergenceTest.Fixture core, Tscalar type, Object value) throws Exception {
         String pid=RollbackPreflightTest.FIRST;

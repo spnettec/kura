@@ -3,10 +3,41 @@ package org.eclipse.kura.asset.provider;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.util.*;
+import org.eclipse.kura.configuration.Password;
+import org.eclipse.kura.core.configuration.metatype.Tad;
+import org.eclipse.kura.core.configuration.metatype.Tocd;
+import org.eclipse.kura.core.configuration.metatype.Tscalar;
 import org.eclipse.kura.internal.asset.provider.BaseAssetConfiguration;
 import org.junit.jupiter.api.Test;
 
 class BaseAssetConfigurationViewTest {
+    @Test
+    void scalarOnlyReadUsesOneDescriptorCopyAndRechecksTheNextDriverDefinition() throws Exception {
+        var plain = spy(new Tocd());
+        var field = new Tad();
+        field.setId("point#value");
+        field.setType(Tscalar.STRING);
+        plain.addAD(field);
+        var secured = new Tocd();
+        var secret = new Tad();
+        secret.setId("point#value");
+        secret.setType(Tscalar.PASSWORD);
+        secured.addAD(secret);
+        var config = mock(BaseAssetConfiguration.class);
+        when(config.getProperties()).thenReturn(Map.of("kura.service.pid", "asset", "point#value", "stored"));
+        when(config.getDefinition()).thenReturn(plain, secured, plain);
+        var asset = new BaseAsset();
+        var source = BaseAsset.class.getDeclaredField("config");
+        source.setAccessible(true);
+        source.set(asset, config);
+
+        assertEquals("stored", asset.getConfiguration().getConfigurationProperties().get("point#value"));
+        verify(plain, times(1)).getAD();
+        assertInstanceOf(Password.class, asset.getConfiguration().getConfigurationProperties().get("point#value"));
+        assertEquals("stored", asset.getConfiguration().getConfigurationProperties().get("point#value"));
+        verify(plain, times(2)).getAD();
+    }
+
     @Test void nativeConfigurationViewExcludesRegistrationPropertiesAndRetainsBusinessIdentity() throws Exception {
         Map<String,Object> supplied=new HashMap<>(Map.of("kura.service.pid","owned.asset","service.pid","owned.cm",
                 "service.factoryPid","org.eclipse.kura.wire.WireAsset","driver.pid","owned.driver",

@@ -2711,15 +2711,15 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
 
         OCD ocd = cc.getDefinition();
-        if (isNull(ocd) || isNull(ocd.getAD())) {
+        List<AD> ads = ocd == null ? null : ocd.getAD();
+        if (ads == null) {
             return false;
         }
 
-        List<AD> ads = ocd.getAD();
-
+        Map<String, Object> props = cc.getConfigurationProperties();
         for (AD ad : ads) {
             String adId = ad.getId();
-            String adType = ad.getType().value();
+            Scalar adType = ad.getType();
 
             if (isNull(adId) || isNull(adType)) {
                 logger.error(
@@ -2728,17 +2728,16 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 return false;
             }
 
-            Map<String, Object> props = cc.getConfigurationProperties();
-            if (!isNull(props) && !isNull(props.get(adId)) && !isMatchingADType(pid, adId, adType, props.get(adId))) {
+            Object value = props == null ? null : props.get(adId);
+            if (value != null && !isMatchingADType(pid, adId, adType, value)) {
                 return false;
             }
         }
         return true;
     }
 
-    private boolean isMatchingADType(String pid, String adId, String adType, Object value) {
+    private boolean isMatchingADType(String pid, String adId, Scalar expected, Object value) {
         try {
-            Scalar expected = Scalar.fromValue(adType);
             if (value instanceof java.util.Collection<?> collection) {
                 // An empty collection has no element type; the declared AD supplies it.
                 for (Object item : collection) {
@@ -2768,18 +2767,19 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
     }
 
     private Scalar scalarForClass(Class<?> type) {
-        String name = switch (type.getName()) {
-            case "boolean" -> "Boolean";
-            case "byte" -> "Byte";
-            case "short" -> "Short";
-            case "int" -> "Integer";
-            case "long" -> "Long";
-            case "float" -> "Float";
-            case "double" -> "Double";
-            case "char" -> "Character";
-            default -> type.getSimpleName();
-        };
-        return Scalar.fromValue(name);
+        // Avoid cloning Scalar.values() for every channel field. Keep the legacy
+        // lookup for implementation-specific types supplied by other bundles.
+        if (type == String.class) { return Scalar.STRING; }
+        if (type == Boolean.class || type == boolean.class) { return Scalar.BOOLEAN; }
+        if (type == Integer.class || type == int.class) { return Scalar.INTEGER; }
+        if (type == Long.class || type == long.class) { return Scalar.LONG; }
+        if (type == Double.class || type == double.class) { return Scalar.DOUBLE; }
+        if (type == Float.class || type == float.class) { return Scalar.FLOAT; }
+        if (type == Short.class || type == short.class) { return Scalar.SHORT; }
+        if (type == Byte.class || type == byte.class) { return Scalar.BYTE; }
+        if (type == Character.class || type == char.class) { return Scalar.CHAR; }
+        if (type == Password.class) { return Scalar.PASSWORD; }
+        return Scalar.fromValue(type.getSimpleName());
     }
 
     private TreeSet<Long> getSnapshotsInternal() {

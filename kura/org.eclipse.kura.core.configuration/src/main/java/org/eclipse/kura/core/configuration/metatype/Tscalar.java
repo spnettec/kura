@@ -19,6 +19,8 @@
 
 package org.eclipse.kura.core.configuration.metatype;
 
+import org.eclipse.kura.configuration.metatype.Scalar;
+
 /**
  * <p>
  * Java class for Tscalar.
@@ -59,9 +61,11 @@ public enum Tscalar {
     PASSWORD("Password");
 
     private final String value;
+    final Scalar scalar;
 
     Tscalar(String v) {
         this.value = v;
+        this.scalar = Scalar.valueOf(name());
     }
 
     public String value() {

@@ -234,7 +234,7 @@ public class Tad implements AD {
      */
     @Override
     public Scalar getType() {
-        return Scalar.valueOf(this.type.name());
+        return this.type.scalar;
     }
 
     /**
