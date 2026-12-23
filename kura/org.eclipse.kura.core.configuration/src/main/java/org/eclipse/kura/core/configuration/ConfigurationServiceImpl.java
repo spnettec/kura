@@ -2234,28 +2234,70 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
     // returns configurations with encrypted passwords
     private List<ComponentConfiguration> getComponentConfigurationsInternal() throws KuraException {
-        return getComponentConfigurationsInternal(snapshotConfigurablePids());
+        return getComponentConfigurationsInternal(snapshotConfigurablePids(), false);
     }
 
-    private List<ComponentConfiguration> getComponentConfigurationsInternal(Set<String> pids) throws KuraException {
+    // Keep CM and external owner calls on the caller. During snapshot collection
+    // the Core monitor stabilizes the PID set. Bound each turn on the provider pool
+    // and preserve traversal order even when different kinds of PIDs are interleaved.
+    private static final int SNAPSHOT_READ_BATCH = 64;
+
+    private List<ComponentConfiguration> getComponentConfigurationsInternal(Set<String> pids, boolean snapshot)
+            throws KuraException {
         try (ProviderConfigurationReads.Budget ignored = this.providerReads.budget()) {
-            List<ComponentConfiguration> configs = new ArrayList<>();
+            List<ComponentConfiguration> configs = new ArrayList<>(pids.size());
             Map<String, List<ServiceReference<?>>> registrations = indexProviders(pids);
+            List<String> providers = new ArrayList<>();
             for (String pid : pids) {
-                try {
-                    ComponentConfiguration cc = getComponentConfigurationInternal(pid, registrations.get(pid));
-                    if (cc != null) {
-                        configs.add(cc);
-                    } else {
-                        logger.warn("could not find ComponentConfiguration for pid:{}", pid);
+                if (snapshot && this.activatedSelfConfigComponents.contains(pid)
+                        && !this.externalConfigurations.owns(pid)) {
+                    providers.add(pid);
+                    if (providers.size() == SNAPSHOT_READ_BATCH) {
+                        appendProviders(configs, providers, registrations);
                     }
-                } catch (Exception e) {
-                    logger.error("Error getting configuration for component {}", pid, e);
-                    throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e,
-                            "Error getting configuration for component " + pid);
+                    continue;
                 }
+                appendProviders(configs, providers, registrations);
+                appendComponent(configs, pid, registrations.get(pid), false);
             }
+            appendProviders(configs, providers, registrations);
             return configs;
+        }
+    }
+
+    private void appendProviders(List<ComponentConfiguration> configs, List<String> providers,
+            Map<String, List<ServiceReference<?>>> registrations) throws KuraException {
+        if (providers.isEmpty()) { return; }
+        if (providers.size() == 1) {
+            String pid = providers.get(0);
+            appendComponent(configs, pid, registrations.get(pid), true);
+        } else {
+            // A timed-out provider may still be running. Do not give the worker
+            // access to the caller's result list, even if it ignores interruption.
+            configs.addAll(this.providerReads.batch(() -> {
+                var views = new ArrayList<ComponentConfiguration>(providers.size());
+                for (String pid : providers) {
+                    appendComponent(views, pid, registrations.get(pid), true);
+                }
+                return views;
+            }));
+        }
+        providers.clear();
+    }
+
+    private void appendComponent(List<ComponentConfiguration> configs, String pid, List<ServiceReference<?>> refs,
+            boolean self) throws KuraException {
+        try {
+            ComponentConfiguration cc = self ? getSelfConfiguringComponentConfiguration(pid, refs)
+                    : getComponentConfigurationInternal(pid, refs);
+            if (cc != null) {
+                configs.add(cc);
+            } else {
+                logger.warn("could not find ComponentConfiguration for pid:{}", pid);
+            }
+        } catch (Exception e) {
+            logger.error("Error getting configuration for component {}", pid, e);
+            throw new KuraException(KuraErrorCode.CONFIGURATION_ERROR, e, "Error getting configuration for component " + pid);
         }
     }
 
@@ -3374,16 +3416,13 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
 
         // Merge the current configuration of registered components with the provided configurations.
         // It is assumed that the PIDs in the provided configurations is a subset of the registered PIDs.
-        List<ComponentConfiguration> currentConfigs;
-        if (includeExternal || !this.externalConfigurations.hasReservations()) {
-            currentConfigs = getComponentConfigurationsInternal();
-        } else {
+        Set<String> localPids = snapshotConfigurablePids();
+        if (!includeExternal && this.externalConfigurations.hasReservations()) {
             // Bootstrap cannot depend on an external owner whose transport may
             // itself require ConfigurationService. Never read/replay these PIDs.
-            Set<String> localPids = snapshotConfigurablePids();
             localPids.removeIf(this.externalConfigurations::owns);
-            currentConfigs = getComponentConfigurationsInternal(localPids);
         }
+        List<ComponentConfiguration> currentConfigs = getComponentConfigurationsInternal(localPids, true);
         if (currentConfigs != null) {
             for (ComponentConfiguration currentConfig : currentConfigs) {
                 // either add this configuration or a new one obtained by merging its properties with the ones provided

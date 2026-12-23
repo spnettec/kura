@@ -21,9 +21,9 @@ final class ProviderConfigurationReads implements AutoCloseable {
     interface Budget extends AutoCloseable { @Override void close(); }
     private static final class Context {
         final long deadline;
-        final boolean callback;
+        final Task<?> worker;
         final Set<Object> active = new HashSet<>();
-        Context(long deadline, boolean callback) { this.deadline=deadline; this.callback=callback; }
+        Context(long deadline, Task<?> worker) { this.deadline=deadline; this.worker=worker; }
     }
     private final ThreadLocal<Context> context = new ThreadLocal<>();
     private final ConcurrentMap<Object, Task<?>> inFlight = new ConcurrentHashMap<>();
@@ -45,31 +45,53 @@ final class ProviderConfigurationReads implements AutoCloseable {
 
     Budget budget() {
         if (this.context.get()!=null) { return () -> {}; }
-        this.context.set(new Context(System.nanoTime()+this.timeoutNanos,false));
+        this.context.set(new Context(System.nanoTime()+this.timeoutNanos,null));
         return this.context::remove;
     }
 
     private void requireTime(Context current) throws Unavailable {
-        if (this.closed.get()) { throw new Unavailable("Provider reads are stopped"); }
+        if (this.closed.get() || current.worker != null && current.worker.isCancelled()) {
+            throw new Unavailable("Provider reads are stopped");
+        }
         if (current.deadline-System.nanoTime()<=0) { throw new Unavailable("Provider read deadline expired"); }
     }
 
     <T> T read(Object key, Callable<T> operation) throws KuraException {
+        return invoke(key, operation, false);
+    }
+
+    // Run adjacent snapshot reads on one worker. Each read still acquires its own
+    // service key, with the original traversal deadline and no shared result cache.
+    <T> T batch(Callable<T> operation) throws KuraException {
+        return invoke(new Object(), operation, true);
+    }
+
+    private <T> T invoke(Object key, Callable<T> operation, boolean batch) throws KuraException {
         try (Budget ignored=budget()) {
             Context current=this.context.get(); requireTime(current);
-            if (current.callback) {
+            if (current.worker != null) {
+                if (batch) { return call(operation); }
                 // Aggregating read-only providers can query another provider without allocating another worker.
                 // Cycles and excessive nesting fail closed instead of consuming the whole worker pool.
+                boolean topLevel = current.active.isEmpty();
                 if (current.active.size()>=8 || !current.active.add(key)) {
                     throw new Unavailable("Recursive provider read limit reached");
                 }
-                try { return call(operation); } finally { current.active.remove(key); }
+                try {
+                    if (topLevel && this.inFlight.putIfAbsent(key, current.worker) != null) {
+                        throw new Unavailable("Provider read is still running");
+                    }
+                    requireTime(current);
+                    return call(operation);
+                } finally {
+                    // Even a callback ignoring interruption retains its lease until it returns.
+                    if (topLevel) { this.inFlight.remove(key, current.worker); }
+                    current.active.remove(key);
+                }
             }
-            Task<T> task=new Task<>(key, () -> {
-                Context worker=new Context(current.deadline,true); worker.active.add(key);
-                this.context.set(worker);
-                try { requireTime(worker); return operation.call(); }
-                finally { this.context.remove(); }
+            Task<T> task=new Task<>(key, current.deadline, batch, () -> {
+                requireTime(this.context.get());
+                return operation.call();
             });
             if (this.inFlight.putIfAbsent(key,task)!=null) {
                 throw new Unavailable("Provider read is still running");
@@ -108,12 +130,21 @@ final class ProviderConfigurationReads implements AutoCloseable {
     }
     private final class Task<T> extends FutureTask<T> {
         private final Object key;
-        Task(Object key,Callable<T> operation) { super(operation); this.key=key; }
+        private final Context worker;
+        Task(Object key, long deadline, boolean batch, Callable<T> operation) {
+            super(operation);
+            this.key = key;
+            this.worker = new Context(deadline, this);
+            if (!batch) { this.worker.active.add(key); }
+        }
         @Override protected void set(T result) { inFlight.remove(this.key,this); super.set(result); }
         @Override protected void setException(Throwable failure) {
             inFlight.remove(this.key,this); super.setException(failure);
         }
-        @Override public void run() { try { super.run(); } finally { inFlight.remove(this.key,this); } }
+        @Override public void run() {
+            context.set(this.worker);
+            try { super.run(); } finally { context.remove(); inFlight.remove(this.key,this); }
+        }
     }
     @Override public void close() {
         if (!this.closed.compareAndSet(false,true)) { return; }
