@@ -1,5 +1,34 @@
 # Core 升级保留服务选择与真实数据
 
+## 框架配置与授时
+
+2026-12-23 起，原地升级前保存现用的 `/opt/eclipse/kura/framework/config.ini`
+与原始发行模板的身份及摘要。安装器在交换框架目录前合并设置，并复核合并结果。
+新版以 `framework/config.ini.dist` 记录出厂基线，旧包缺少该文件时采用随包保存的旧模板。
+只在 `config.ini` 维护现场设置，保持 `config.ini.dist` 不变。
+
+* 未修改的默认项跟随新版本更新或删除。新增默认项放在现场设置前面。
+* 保留现场改写的行、注释、续行和额外属性，包括大资产可编辑的 PID 列表与快照间隔。
+  旧包已经覆盖的内容需要从此前的备份找回。
+* 合并时发现来源变化、目标被另行修改或文件超过 1 MiB 时，保存现场并查看原安装日志。
+  避免删除原升级副本或用整份旧模板覆盖新文件。
+
+升级或保留数据重装沿用现场授时选择。核对 UTC 时间和授时源，
+避免 Kura 与系统授时服务重复校时。独立递归站点按[路由与根区检查说明](bind-recursion.md)
+核对 DNSSEC。通过新版 Agent 远程升级或重装 Core 时，安装前正在运行的 Kura
+会在成功安装后恢复运行。原先停止的服务仍保持停止。直接调用 dpkg 的现场请自行核对服务运行状态。
+
+```sh
+cd /opt/eclipse/kura
+sudo grep -E '^kura\.(configuration\.revision\.large\.pids|snapshots\.full\.interval)=' \
+  framework/config.ini user/kura_custom.properties
+systemctl is-enabled kura.service
+systemctl is-active kura.service
+date -u
+```
+
+## 2026 年 11 月的升级记录
+
 2026-11-18。实现 `b49eb6cb204f2e7b4ac00322b45187354bf44847`（Main 自启选择及失败传播）、`e1c40469d9807c0518a34b1f9e24b033df2d5d98`（历史数据及属主保留）。不是完整六组件/provider/launcher/所有安装模式的关闭。
 
 ## 服务选择

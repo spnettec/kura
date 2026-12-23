@@ -8,9 +8,10 @@
 `dnsmasq.service`，默认通配监听 53 端口，与 BIND 或系统解析器争用。
 仅升级依赖不会移除既有包。安装脚本保留管理员的 DNS、DHCP 和 PXE 服务。
 
-1. 备份现场配置，再升级 Core 和当前已安装的 Networking。若测试机在
-   `framework/config.ini` 启用了大资产编辑，升级后核对并按需恢复
-   `kura.configuration.revision.large.pids`。不要用旧文件覆盖整个新模板。
+1. 备份现场配置，再升级 Core 和当前已安装的 Networking。新版 Core
+   [合并原有的框架配置](../../../docs/management-core-upgrade-preservation-20261118.md#框架配置与授时)。
+   升级后核对 `kura.configuration.revision.large.pids` 和现场快照策略。
+   如果更早的升级已经丢失了自定义行，从备份恢复相应设置，避免覆盖整个新模板。
    核对软件包，确认没有其他软件依赖完整的 `dnsmasq`，且 `dnsmasq-base` 仍在。
 
    ```sh
@@ -86,6 +87,13 @@ dig -r @::1 example.org. AAAA +tcp +dnssec +nocdflag +tries=1 +time=25
 在隔离实例上用相同的根提示和空缓存对照，检查调试日志是否出现
 `exceeded max queries`。BIND 9.20.24 默认每个名字允许 50 次迭代查询，
 不可达的 IPv6 尝试可能在拿到答案前耗尽额度。
+
+### 新版 Core 如何选择上游
+
+先按[独立网关的 BIND 递归解析](../../../docs/bind-recursion.md)检查
+`kura-bind-recursion.service` 的日志和根区状态。标准独立站点会自动按出口
+切换上游协议并使用根区镜像。已经由服务管理的文件无需手动替换。
+下列手工示例适用于没有该服务的旧版或已明确退出自动管理的独立站点。
 
 ### 仅有 IPv4 外网的站点
 
