@@ -275,6 +275,25 @@ final class SnapshotDelta {
             return logical(result);
         }
 
+        // A provider still has to report its current properties on every save. If
+        // every field is an identical immutable scalar, use the checkpoint's own
+        // map during comparison. Never borrow a provider map or a password buffer.
+        Map<String, Object> unchangedScalars(String pid, Map<String, Object> live) {
+            if (live == null || live.getClass() != HashMap.class) { return null; }
+            var saved = this.base.get(pid);
+            if (saved == null || live.size() != saved.size()) { return null; }
+            for (var entry : live.entrySet()) {
+                Object value = entry.getValue();
+                if (!(value instanceof String || value instanceof Boolean || value instanceof Integer
+                        || value instanceof Long || value instanceof Double || value instanceof Float
+                        || value instanceof Short || value instanceof Byte || value instanceof Character)
+                        || !value.equals(saved.get(entry.getKey()))) {
+                    return null;
+                }
+            }
+            return saved;
+        }
+
         // Recompare against the checkpoint, including values changed outside the submitted patch.
         // Removing a property or a PID, or changing the PID set, always checkpoints.
         private XmlComponentConfigurations changes(XmlComponentConfigurations full) {
@@ -286,8 +305,9 @@ final class SnapshotDelta {
                 String pid = config.getPid();
                 var original = this.base.get(pid);
                 var current = config.getConfigurationProperties();
-                if (!seen.add(pid) || original == null || current == null
-                        || !current.keySet().containsAll(original.keySet())) { return null; }
+                if (!seen.add(pid) || original == null || current == null) { return null; }
+                if (current == original) { continue; } // Already checked against the XML base, not its overlay.
+                if (!current.keySet().containsAll(original.keySet())) { return null; }
                 Map<String, Object> patch = new HashMap<>();
                 for (var entry : current.entrySet()) {
                     Object old = original.get(entry.getKey());

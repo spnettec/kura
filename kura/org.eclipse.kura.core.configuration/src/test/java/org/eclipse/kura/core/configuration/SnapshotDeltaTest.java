@@ -9,6 +9,8 @@ import static org.mockito.Mockito.*;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +35,72 @@ class SnapshotDeltaTest {
     private SnapshotDelta.Head seed(Map<String, Object> values) throws IOException {
         Path file = Files.writeString(this.dir.resolve("snapshot_1.xml"), "fixture");
         return SnapshotDelta.checkpoint(1, SnapshotDelta.hash(file), xml(values));
+    }
+
+    @Test
+    void onlyExactlyEqualScalarPropertiesMayUseTheOwnedBase() throws Exception {
+        var live = new HashMap<String, Object>(Map.of("flag", true, "text", "x", "number", 3));
+        var head = seed(live);
+        var matching = head.unchangedScalars("asset", live);
+        assertSame(head.base().get("asset"), matching);
+        assertNotSame(live, matching);
+        live.put("number", 3L);
+        assertNull(head.unchangedScalars("asset", live));
+        live.remove("number");
+        live.put("new", 3);
+        assertNull(head.unchangedScalars("asset", live));
+        assertEquals(3, matching.get("number"));
+        assertNull(head.unchangedScalars("unknown", live));
+        for (var value : List.of(new Password("stored"), new String[] { "x" }, List.of("x"))) {
+            var source = new HashMap<String, Object>(Map.of("typed", value));
+            assertNull(seed(source).unchangedScalars("asset", source));
+        }
+    }
+
+    @Test
+    void returningToBaseClearsAnOlderOverlayAndNewProviderEditsAreStillObserved() throws Exception {
+        var head = seed(Map.of("x", 1));
+        var encoded = new AtomicReference<XmlComponentConfigurations>();
+        var first = write(head, 2, 4, Map.of("x", 2), encoded);
+        var live = new HashMap<String, Object>(Map.of("x", 1));
+        var matched = first.next().unchangedScalars("asset", live);
+        assertNotNull(matched);
+        var second = write(first.next(), 3, 4, matched, encoded);
+        assertTrue(encoded.get().getConfigurations().isEmpty());
+        assertEquals(1, second.next().detached("asset", 3).getConfigurationProperties().get("x"));
+        live.put("x", 3);
+        assertNull(second.next().unchangedScalars("asset", live));
+        write(second.next(), 4, 4, live, encoded);
+        assertEquals(3, encoded.get().getConfigurations().getFirst().getConfigurationProperties().get("x"));
+    }
+
+    @Test
+    void fallingBackToXmlDetachesTheOldCheckpointBeforeEncodingEvenOnFailure() throws Exception {
+        var head = seed(Map.of("x", 1));
+        var live = new HashMap<String, Object>(Map.of("x", 1));
+        var asset = new ComponentConfigurationImpl("asset", null, live);
+        var added = new ComponentConfigurationImpl("new.pid", null, Map.of("state", true));
+        var core = new Reader(this.dir, head) {
+            @Override
+            protected void marshal(java.io.OutputStream output, Object value) throws KuraException {
+                var views = ((XmlComponentConfigurations) value).getConfigurations();
+                assertEquals(2, views.size());
+                var first = views.getFirst().getConfigurationProperties();
+                assertNotSame(live, first);
+                assertNotSame(head.base().get("asset"), first);
+                first.put("x", 9);
+                throw KuraException.internalError(new IOException("encoder failed"));
+            }
+        };
+        var save = ConfigurationServiceImpl.class.getDeclaredMethod("saveSnapshot", Collection.class, Collection.class);
+        save.setAccessible(true);
+        var failure = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                () -> save.invoke(core, List.of(asset, added), List.of(added)));
+        assertInstanceOf(KuraException.class, failure.getCause());
+        assertEquals(Map.of("x", 1), live);
+        assertEquals(Map.of("x", 1), head.base().get("asset"));
+        assertEquals(Set.of(1L), core.getSnapshots());
+        head.verify(this.dir);
     }
 
     private SnapshotDelta.Write write(SnapshotDelta.Head head, long id, int interval, Map<String, Object> values,

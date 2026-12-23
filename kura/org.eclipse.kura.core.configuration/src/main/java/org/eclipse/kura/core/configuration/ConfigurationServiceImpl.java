@@ -2495,9 +2495,23 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                         .addAll(update.getConfigurationProperties().keySet());
             }
         }
-        List<ComponentConfiguration> configsToSave = new ArrayList<>();
+        var head = this.snapshotHead;
+        boolean tryDelta = !encryptedUpdates.isEmpty() && this.pendingDeletePids.isEmpty()
+                && head != null && head.distance() + 1 < fullInterval();
+        List<ComponentConfigurationImpl> borrowed = new ArrayList<>();
+        List<ComponentConfiguration> configsToSave = new ArrayList<>(configs.size());
         for (ComponentConfiguration current : this.externalConfigurations.snapshot(configs)) {
             Map<String, Object> original = current.getConfigurationProperties();
+            if (tryDelta && !encryptedKeys.containsKey(current.getPid())) {
+                var unchanged = head.unchangedScalars(current.getPid(), original);
+                if (unchanged != null) {
+                    var view = new ComponentConfigurationImpl(current.getPid(), null, unchanged);
+                    view.setLogicalPasswords(true);
+                    borrowed.add(view);
+                    configsToSave.add(view);
+                    continue;
+                }
+            }
             Map<String, Object> values = original == null ? null : new HashMap<>(original);
             boolean logical = passwordValuesAreLogical(current.getPid(), current);
             if (values != null && !encryptedKeys.containsKey(current.getPid())) {
@@ -2543,9 +2557,12 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
         }
 
         // Explicit snapshots and rollbacks are always standalone checkpoints.
-        if (encryptedUpdates.isEmpty() || !this.pendingDeletePids.isEmpty()
-                || !writeDelta(sid, snapshotIDs, conf)) {
-            // These property maps are owned only by this save. Mutable values still need freezing.
+        if (!tryDelta || !this.pendingDeletePids.isEmpty() || !writeDelta(sid, snapshotIDs, conf)) {
+            // A changed PID set, deleted property or oversized overlay requires a full
+            // checkpoint. Detach first, even if encoding or durable publication fails.
+            for (var view : borrowed) {
+                view.setProperties(new HashMap<>(view.getConfigurationProperties()));
+            }
             this.snapshotHead = publishSnapshot(sid, conf, true);
         }
 
