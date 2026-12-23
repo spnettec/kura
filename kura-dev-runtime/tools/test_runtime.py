@@ -1,4 +1,5 @@
 """Protect persistent data and reject incomplete or already running runtimes."""
+import json
 import os
 from pathlib import Path
 import socket
@@ -13,6 +14,20 @@ import runtime
 
 
 class RuntimeSafetyTest(unittest.TestCase):
+    def test_web2_icons_are_optional_and_do_not_include_skin_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch.object(runtime, 'ROOT', root / 'kura/kura-dev-runtime'):
+                runtime.stage_web2_icons(root)
+                self.assertFalse((root / 'skin').exists())
+                skin = root / 'kura-management-ui/distrib/extra/console/skin'
+                skin.mkdir(parents=True)
+                (skin / 'favicon.ico').write_bytes(b'icon')
+                (skin / 'custom.js').write_bytes(b'script')
+                (skin / 'favicon-16x16.png').symlink_to(skin / 'custom.js')
+                runtime.stage_web2_icons(root)
+                self.assertEqual(['favicon.ico'], [p.name for p in (root / 'skin').iterdir()])
+
     def test_initialization_never_replaces_existing_snapshot_or_key(self):
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
@@ -118,6 +133,72 @@ class RuntimeDataTest(unittest.TestCase):
         return [int(v.text) for v in ET.parse(path).findall(
             f".//{{*}}configuration[@pid='{runtime.REST_PID}']/{{*}}properties/"
             "{*}property[@name='allowed.ports']/{*}value")]
+
+    def set_listeners(self, **groups):
+        path, doc = runtime.snapshot(self.home)
+        properties = runtime.http_properties(doc)
+        for key, entries in groups.items():
+            prop = properties[runtime.PORT_PROPERTIES[key]]
+            if entries is None:
+                prop.parentNode.removeChild(prop)
+                continue
+            for value in list(prop.getElementsByTagName('esf:value')):
+                prop.removeChild(value)
+            for port in entries:
+                value = prop.appendChild(doc.createElementNS(prop.namespaceURI, 'esf:value'))
+                value.appendChild(doc.createTextNode(str(port)))
+        path.write_bytes(doc.toxml(encoding='utf-8'))
+        return path
+
+    def test_http_only_does_not_restore_tls_or_grant_rest(self):
+        path = self.set_listeners(KURA_HTTPS_PORT=[], KURA_CLIENT_AUTH_PORT=None)
+        before = path.read_bytes()
+        with patch.object(runtime, 'check_ports') as check:
+            values = runtime.ports(self.home, check=True)
+            check.assert_called_once_with({'KURA_HTTP_PORT': 8080})
+        self.assertEqual({'KURA_HTTP_PORT': 8080, 'KURA_HTTPS_PORT': None, 'KURA_CLIENT_AUTH_PORT': None}, values)
+        runtime.apply_port_overrides(self.home, values, react=True)
+        self.assertEqual(path, runtime.snapshot(self.home)[0])
+        self.assertEqual(before, path.read_bytes())
+        self.assertEqual([8443, 8444], self.rest_ports())
+
+    def test_prepare_cannot_carry_cached_accounts_or_port_grants_to_a_different_home(self):
+        directory = self.home.parent / 'runtime'
+        cache = directory / 'configuration/org.eclipse.osgi'
+        cache.mkdir(parents=True)
+        (directory / 'profile.json').write_text('{"ui":"dual"}')
+        (directory / 'launch.json').write_text(json.dumps({'dataHome': str(self.home)}))
+        other = self.home.parent / 'second'
+        with patch.object(runtime, 'RUNTIME', directory), patch.object(runtime, 'guard'), \
+                patch.dict(os.environ, {'KURA_DEV_HOME': str(other)}):
+            with self.assertRaisesRegex(ValueError, 'Equinox cache'):
+                runtime.prepare('macos')
+        self.assertFalse(other.exists())
+        self.assertTrue(cache.exists())
+        self.assertEqual(str(self.home), json.loads((directory / 'launch.json').read_text())['dataHome'])
+
+    def test_empty_http_stays_disabled_until_explicit_override(self):
+        original = self.set_listeners(KURA_HTTP_PORT=[])
+        before = original.read_bytes()
+        self.assertIsNone(runtime.ports(self.home)['KURA_HTTP_PORT'])
+        with patch.dict(os.environ, {'KURA_HTTP_PORT': '19880'}):
+            runtime.apply_port_overrides(self.home, runtime.ports(self.home), react=True)
+        self.assertEqual(before, original.read_bytes())
+        self.assertEqual(19880, runtime.ports(self.home)['KURA_HTTP_PORT'])
+        self.assertEqual([8443, 8444], self.rest_ports())
+
+    def test_secondary_listeners_are_checked_and_do_not_get_overwritten(self):
+        self.set_listeners(KURA_HTTP_PORT=[8111, 8222], KURA_HTTPS_PORT=[8333], KURA_CLIENT_AUTH_PORT=[])
+        with patch.object(runtime, 'check_ports') as check, patch.dict(os.environ, {'KURA_HTTP_PORT': '8112'}):
+            values = runtime.ports(self.home, check=True)
+            self.assertEqual(8112, values['KURA_HTTP_PORT'])
+            check.assert_any_call({'KURA_HTTP_PORT': 8222})
+            runtime.apply_port_overrides(self.home, values, react=True)
+        prop = runtime.http_properties(runtime.snapshot(self.home)[1])['http.ports']
+        self.assertEqual(['8112', '8222'], [v.firstChild.nodeValue for v in prop.getElementsByTagName('esf:value')])
+        self.set_listeners(KURA_HTTPS_PORT=[8222])
+        with self.assertRaisesRegex(ValueError, 'distinct'):
+            runtime.ports(self.home)
 
     def test_react_session_ports_follow_only_the_https_connectors(self):
         self.assertEqual([8443, 8444], self.rest_ports())

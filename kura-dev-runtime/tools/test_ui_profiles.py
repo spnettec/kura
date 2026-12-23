@@ -14,22 +14,40 @@ from network_profiles import profile_spec
 
 
 class RuntimeUiTest(unittest.TestCase):
-    def test_idea_macos_builds_the_react_runtime_it_launches(self):
-        config = ET.parse(generate_pom.ROOT.parent / '.run/Kura macOS.run.xml').find('configuration')
+    def _idea_macos_goals(self, name):
+        config = ET.parse(generate_pom.ROOT.parent / '.run' / f'{name}.run.xml').find('configuration')
+        self.assertEqual(config.get('name'), name)
+        self.assertEqual(config.get('type'), 'JarApplication')
         opts = {option.get('name'): option.get('value') for option in config.findall('option')}
         directory = '$PROJECT_DIR$/kura-dev-runtime/target/runtime'
         self.assertEqual(opts['WORKING_DIRECTORY'], directory)
         self.assertEqual(opts['JAR_PATH'], directory + '/launcher.jar')
         self.assertEqual(opts['VM_PARAMETERS'], f'@"{directory}/jvm.args"')
+        self.assertIn(f'-configuration "{directory}/configuration"', opts['PROGRAM_PARAMETERS'])
+        self.assertEqual(opts['ALTERNATIVE_JRE_PATH'], '21')
+        self.assertEqual(opts['ALTERNATIVE_JRE_PATH_ENABLED'], 'true')
         task = config.find('method/option[@name="Maven.BeforeRunTask"]')
         self.assertEqual(task.get('enabled'), 'true')
+        self.assertEqual(task.get('file'), '$PROJECT_DIR$/pom.xml')
         args = task.get('goal').split()
-        self.assertIn(':kura-dev-runtime', args[args.index('-pl') + 1].split(','))
-        self.assertIn('-Pworkspace', args)
+        self.assertEqual({':kura-workspace', ':kura-dev-runtime'}, set(args[args.index('-pl') + 1].split(',')))
+        self.assertIn('-am', args)
+        self.assertIn('install', args)
         self.assertIn('-Dkura.dev.profile=macos', args)
+        return args
+
+    def test_idea_macos_builds_the_react_runtime_it_launches(self):
+        args = self._idea_macos_goals('Kura macOS')
+        self.assertIn('-Pworkspace', args)
         self.assertIn('-Dkura.dev.ui=react', args)
         self.assertIn('-Dkura.ui.reactOnly=true', args)
-        self.assertNotIn('web2', task.get('goal'))
+        self.assertNotIn('web2', ' '.join(args))
+
+    def test_idea_macos_dual_opts_into_web2_alongside_react(self):
+        args = self._idea_macos_goals('Kura macOS Dual')
+        self.assertIn('-Pworkspace,web2-compat', args)
+        self.assertEqual(['-Dkura.dev.ui=dual'], [arg for arg in args if arg.startswith('-Dkura.dev.ui=')])
+        self.assertFalse(any(arg.startswith('-Dkura.ui.reactOnly=') for arg in args))
 
     def test_launcher_requests_the_same_ui_during_assembly_and_reuse(self):
         with tempfile.TemporaryDirectory() as tmp:

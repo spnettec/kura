@@ -64,19 +64,23 @@ Settings → Build, Execution, Deployment → Build Tools → Maven → Local re
 
 | 仓库 | 配置 |
 | --- | --- |
-| kura | 各端点 JUnit（configuration / identity V1·V2 / keystore V2 / security V1·V2 / service listing / system / tamper / wire graph / http）、BundleRuntimeIT（Equinox）、Kura Equinox / Comm Equinox / plain JUnit、Kura macOS（完整网关 JAR Application） |
+| kura | 各端点 JUnit（configuration / identity V1·V2 / keystore V2 / security V1·V2 / service listing / system / tamper / wire graph / http）、BundleRuntimeIT（Equinox）、Kura Equinox / Comm Equinox / plain JUnit、Kura macOS 和 Kura macOS Dual（完整网关 JAR Application） |
 | kura-cloud | CloudFactoryRuntimeIT 三个入口：core protocol / Sparkplug / TLS 运行时；Sparkplug interrupted reconnect 单测 |
 | kura-camel | Camel DSL 单测（XML / Java / YAML 三 DSL 的 ForkDslRoutesProviderTest） |
 | kura-networking | 网络枚举 JUnit |
 
-`Kura macOS` 保留完整的 YOFC 运行库和业务 Bundle。Before launch 会自动执行
-`-Pworkspace -pl :kura-workspace,:kura-dev-runtime -am install -DskipTests -DskipITs -Dkura.dev.profile=macos -Dkura.dev.ui=react -Dkura.ui.reactOnly=true`
-组装 `kura-dev-runtime/target/runtime`，然后以 `launcher.jar` + `@jvm.args`
-启动 Equinox。在 bundle 激活和业务方法上直接设断点即可调试。
-组装失败会阻止启动（最常见原因是缺 plc4x 产物）。
+两个 macOS 配置都使用 JDK 21，保留完整的 YOFC 运行库和业务 Bundle。Before launch
+会通过 Maven 组装 `kura-dev-runtime/target/runtime`，然后以 `launcher.jar` 和
+`@jvm.args` 启动 Equinox。可以在 Bundle 激活和业务方法上直接设断点。
+组装失败会阻止启动（最常见原因是缺 plc4x 产物）。切换配置前先停止当前实例。
 
-用 JDK 21 启动 Debug 后访问 [React 控制台](https://localhost:8443/console/)。
-首次使用空开发目录时会生成本机自签名证书，先核对证书再登录。自定义端口见
+- **Kura macOS** 默认只加载 [React](https://localhost:8443/console/)。旧 Web2 入口会跳转到 React。
+- **Kura macOS Dual** 同时加载 [React](https://localhost:8443/console/) 和 [Web2](https://localhost:8443/admin/auth)，适合在同一网关对照新旧界面。
+
+首次使用空开发目录时会生成本机自签名证书，先核对证书再登录。启用客户端证书登录后，
+8443 登录按钮下方的链接指向快照中的客户端证书端口（默认 8444）。在浏览器选择证书后点击“使用客户端证书登录”。
+HTTP 监听允许访问页面。HTTP 密码登录还需 REST 明确允许该端口，并启用会话和密码认证。
+默认 REST 仅允许两个 HTTPS 端口。自定义端口见
 `kura-dev-runtime/target/runtime/launch.json`。旧数据目录、REST 端口迁移及
 兼容版入口见[运行集说明](../../kura-dev-runtime/README.md)。
 独立基础发行的 `KURA_BUILD_SCOPE=base` 会跳过开发运行集。IDEA 调试继续使用完整工作空间。

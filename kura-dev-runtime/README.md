@@ -19,13 +19,34 @@ KURA_MAVEN_REPO=/absolute/path/to/repository kura-dev-runtime/run.sh
 ## 在 IntelliJ IDEA 调试
 
 1. 从仓库根 POM 导入项目，在 Maven 面板启用 `workspace`，把项目和 Maven 的 JDK 都设为 21。
-2. 在 macOS 上选择项目共享的 **Kura macOS**，点击 Debug。运行前 Maven 任务显式选择 `-Dkura.dev.ui=react -Dkura.ui.reactOnly=true`，同时保留 YOFC 运行库和业务 Bundle。可在业务方法或组件激活处设置断点。组装失败时 IDEA 会停止启动。
-3. 等待 Jetty 启动后打开 [React 控制台](https://localhost:8443/console/)。使用该开发目录的网关账号登录。查看「服务 → 新建组件」确认工厂，或在「OSGi 清单」中检查具体 Bundle。旧的 `/admin/auth` 和 `/admin/console` 书签会跳到 React。
-4. 如果使用自定义端口，以 `target/runtime/launch.json` 中的 `KURA_HTTPS_PORT` 为准。不要使用 HTTP 或要求客户端证书的端口进行普通密码登录。若工具栏仍指向旧个人配置，切换到项目中的 `.run/Kura macOS.run.xml`。
+2. 在 Run/Debug Configurations 中选择下表的共享配置，点击 Debug。两套配置都保留 YOFC 运行库和业务 Bundle。IDEA 的运行前 Maven 任务会按选择组装运行集，组装失败会停止启动。
+3. 等待 Jetty 和 REST 会话服务就绪，从下表打开控制台。使用该开发目录的网关账号登录。可在「OSGi 清单」中检查 Bundle，或在组件激活、业务方法处设置断点。
+4. 切换配置前先停止当前实例。两个配置共用 `target/runtime`、端口和 `~/.kura-dev/macos`。实际端口取自当前快照，主端口见 `target/runtime/launch.json`。
+
+| IDEA 调试配置 | 运行时加载 | 默认入口 |
+| --- | --- | --- |
+| [Kura macOS](../.run/Kura%20macOS.run.xml) | React | [React](https://localhost:8443/console/)。旧 Web2 书签跳转到 React。 |
+| [Kura macOS Dual](../.run/Kura%20macOS%20Dual.run.xml) | React 和 Web2（GWT） | [React](https://localhost:8443/console/) 和 [Web2 登录](https://localhost:8443/admin/auth)，登录后进入 [Web2 控制台](https://localhost:8443/admin/console)。 |
+
+Web2 按运行集选装。选择 Dual 时，`web2-compat` 构建旧前端，`-Dkura.dev.ui=dual` 将 Web2 和 CSV 依赖加入运行集。切回默认配置会重新组装纯 React 运行集。可在 `target/runtime/profile.json` 查看本次启动的 `ui` 值。
 
 首次准备空数据目录时，JDK 的 `keytool` 为本机生成有效期为一年的自签名 HTTPS 证书，适用于 `localhost`、`127.0.0.1` 和 `::1`。开发机默认不信任这张证书，先核对本机证书。原有快照和密钥库会保留。若有密钥库却缺少对应快照，恢复配套快照或另选一个空的 `KURA_DEV_HOME`。
 
-React 使用 REST 会话。旧开发快照若缺少 REST 端口或沿用设备的 `443,4443`，组装时会新增一份编号快照，使 `RestService.allowed.ports` 与两个 HTTPS 监听端口一致。原快照不会被覆盖。自定义限制会保留，若登录请求返回 404，请核对 `org.eclipse.kura.internal.rest.provider.RestService` 的 `allowed.ports` 并重新组装。仅基础发行时在仓库根目录运行 `KURA_BUILD_SCOPE=base BUILD_DOCKER=0 ./build-all.sh`，该模式跳过业务模块和 IDEA 运行集。
+### 按快照选择登录入口
+
+`org.eclipse.kura.http.server.manager.HttpService` 决定监听哪些端口。`org.eclipse.kura.internal.rest.provider.RestService` 决定哪些端口可用 REST 会话。两个控制台的会话配置相互独立。
+
+| 快照中的监听项 | 示例 | React 行为 |
+| --- | --- | --- |
+| `http.ports` | [8080](http://localhost:8080/console/) | 可加载页面和主题。只有 `allowed.ports` 明确列出 8080 且启用会话及密码认证，才显示密码表单。HTTP 会明文传输密码和管理请求。 |
+| `https.ports` | [8443](https://localhost:8443/console/) | 常用密码登录入口。若证书登录可用，绿色登录按钮下方有“前往证书登录端口”链接。 |
+| `https.client.auth.ports` | [8444](https://localhost:8444/console/) | 浏览器须先出示受信的客户端证书。点击“使用客户端证书登录”，证书主题的 CN 须对应网关账号。 |
+
+例如，监听 8080、8443、8444 且 REST 只放行 8443、8444 时，访问 8080 会提示“当前端口未开放登录”。清空 REST 端口列表也不会授权 HTTP 会话。HTTPS 沿用原有空列表规则。主密钥操作仅使用 HTTPS。代理应通过 TLS 连接网关的 HTTPS 端口，转发头不能替代网关连接上的 TLS。
+
+可在普通 HTTPS 入口查看 [登录方式](https://localhost:8443/services/session/v1/authenticationInfo)。若证书链接缺失，检查 `session.management.enabled`、`auth.certificate.enabled`、客户端证书监听端口和 REST 允许端口。启用密码登录还需要 `auth.password.enabled`。刚启动时若 REST 尚未就绪，等待服务注册后重新读取。
+
+旧开发快照若缺少 REST 允许端口或沿用设备的 `443,4443`，且两类 HTTPS 各有一个监听端口，组装时会新增一份编号快照，将 REST 端口对齐到这两个 HTTPS 端口。原快照和自定义限制会保留。工具不会自动加入 HTTP 端口。仅基础发行时在仓库根目录运行 `KURA_BUILD_SCOPE=base BUILD_DOCKER=0 ./build-all.sh`，该模式跳过业务模块和 IDEA 运行集。
 
 共享应用启动配置同时传入 `-DskipTests -DskipITs`：Surefire 和 Failsafe 3.6 分别使用
 这两个开关。即使 Maven 面板同时选中了 `osgi-it`，启动前仍只做增量打包。
@@ -103,7 +124,9 @@ IDEA 配置中移除运行前 Maven 步骤再启动。不要在应用运行时�
 隔离的 Mac IDEA 启动与重启验收记录见
 [2026-10-10 验收证据](../docs/testing/mac-idea-application-restart-validation-20261010.json)。
 
-支持 `KURA_HTTP_PORT`、`KURA_HTTPS_PORT`、`KURA_CLIENT_AUTH_PORT`（首次默认 8080/8443/8444）。已有 profile 默认沿用快照端口；显式环境变量覆盖会写入编号更大的快照，保留原文件、密钥及其他配置。端口占用会直接报错。初始模板禁止自动连接外部 MQTT，并禁用桌面不具备的时钟、看门狗和 GPS。
+新建开发目录默认使用 8080、8443、8444。已有快照按端口数组启动，数组为空时该类监听关闭，`launch.json` 对应值为 `null`。多个端口都会检查占用情况，首个端口写入启动描述。显式设置 `KURA_HTTP_PORT`、`KURA_HTTPS_PORT`、`KURA_CLIENT_AUTH_PORT` 会覆盖对应数组的首个端口或向空数组加入首个端口，变更写入新编号的快照。初始模板禁止自动连接外部 MQTT，并禁用桌面不具备的时钟、看门狗和 GPS。
+
+更换 `KURA_DEV_HOME` 后先重新组装，避免旧 Equinox 缓存带入另一套账号和端口策略。缓存归属不一致时 `--no-build` 会停止并提示重新组装。IDEA 的运行前任务已包含这一步。
 
 CLI 调试可以运行 `python3 kura-dev-runtime/tools/runtime.py run --debug-port 5005`，仅监听本机，等待调试器连接。正常停止使用 Ctrl-C；Gogo `close` 只停框架，旧组件线程可能仍存活。
 

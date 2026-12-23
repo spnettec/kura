@@ -75,27 +75,42 @@ def http_properties(document):
     return {}
 
 
-def ports(home=None):
-    result = {key: int(default) for key, default in
-              [('KURA_HTTP_PORT', '8080'), ('KURA_HTTPS_PORT', '8443'), ('KURA_CLIENT_AUTH_PORT', '8444')]}
-    if home:
-        _, document = snapshot(home)
-        properties = http_properties(document)
-        for key, name in PORT_PROPERTIES.items():
-            if name in properties:
-                nodes = [n for n in properties[name].getElementsByTagName('*') if n.localName == 'value']
-                if len(nodes) != 1:
-                    raise ValueError(f'Development runtime requires one {name} entry; found {len(nodes)}')
-                result[key] = int(nodes[0].firstChild.nodeValue)
-    result.update({key: int(os.environ[key]) for key in result if key in os.environ})
-    if any(port < 1 or port > 65535 for port in result.values()) or len(set(result.values())) != 3:
+def ports(home=None, *, check=False):
+    # Only a fresh home gets defaults. HttpService treats an empty array as a disabled connector.
+    defaults = {'KURA_HTTP_PORT': 8080, 'KURA_HTTPS_PORT': 8443, 'KURA_CLIENT_AUTH_PORT': 8444}
+    document = snapshot(home)[1] if home else None
+    properties = http_properties(document)
+    listeners = {}
+    for key, name in PORT_PROPERTIES.items():
+        if document is None:
+            entries = [defaults[key]]
+        elif name in properties:
+            entries = [int(n.firstChild.nodeValue) for n in properties[name].getElementsByTagName('*')
+                       if n.localName == 'value' and n.firstChild]
+        else:
+            entries = []
+        if key in os.environ:
+            entries[:1] = [int(os.environ[key])]
+        listeners[key] = entries
+    active = [p for entries in listeners.values() for p in entries]
+    if any(p < 1 or p > 65535 for p in active) or len(set(active)) != len(active):
         raise ValueError('HTTP, HTTPS and client-auth ports must be distinct integers in 1..65535')
-    return result
+    if check:
+        for key, entries in listeners.items():
+            for port in entries:
+                check_ports({key: port})
+    # The launch descriptor and legacy JVM property report the primary port, if any.
+    return {key: entries[0] if entries else None for key, entries in listeners.items()}
 
 
 def align_rest_ports(document, http, values):
-    # React uses the REST session on Jetty's HTTPS ports. Legacy development homes
-    # either omitted this property or inherited the appliance defaults (443, 4443).
+    # Migrate only the legacy pair of TLS connectors. An HTTP listener never implies REST consent.
+    # Leave disabled connectors and non-standard site layouts as configured.
+    for key in ('KURA_HTTPS_PORT', 'KURA_CLIENT_AUTH_PORT'):
+        prop = http.get(PORT_PROPERTIES[key])
+        if not values[key] or prop is None or len(prop.getElementsByTagNameNS('*', 'value')) != 1:
+            return False
+
     def elements(parent, name):
         return [node for node in parent.getElementsByTagName('*') if node.localName == name]
 
@@ -148,8 +163,15 @@ def apply_port_overrides(home, values, react=False):
             continue
         if name not in properties:
             raise ValueError(f'Cannot override {key}: snapshot has no HttpService {name}')
-        node = next(n for n in properties[name].getElementsByTagName('*') if n.localName == 'value')
-        if node.firstChild.nodeValue != str(values[key]):
+        prop = properties[name]
+        node = next((n for n in prop.getElementsByTagName('*') if n.localName == 'value'), None)
+        if node is None:
+            tag = f'{prop.prefix}:value' if prop.prefix else 'value'
+            node = prop.appendChild(document.createElementNS(prop.namespaceURI, tag))
+        if not node.firstChild:
+            node.appendChild(document.createTextNode(str(values[key])))
+            changed = True
+        elif node.firstChild.nodeValue != str(values[key]):
             node.firstChild.nodeValue = str(values[key])
             changed = True
     if changed:
@@ -331,6 +353,17 @@ def properties_escape(value):
     return str(value).replace('\\', '\\\\').replace(':', '\\:')
 
 
+def stage_web2_icons(staging):
+    # Web2's login HTML expects the icons normally installed by the UI package.
+    # Copy only those images, never a skin script or a path into another checkout.
+    source = ROOT.parent.parent / 'kura-management-ui/distrib/extra/console/skin'
+    for name in ('favicon.ico', 'favicon-16x16.png', 'favicon-32x32.png', 'favicon-96x96.png'):
+        icon = source / name
+        if icon.is_file() and not icon.is_symlink():
+            (staging / 'skin').mkdir(exist_ok=True)
+            shutil.copyfile(icon, staging / 'skin' / name)
+
+
 def bridge_options(network_provider):
     if network_provider != 'netplan':
         return []
@@ -357,14 +390,23 @@ def prepare(profile, network_provider='none'):
         if any(f'{key}={value}' not in configuration for key, value in framework_properties.items()):
             raise ValueError('Assembled runtime is missing its network owner reservation')
     home = data_home(profile, network_provider)
-    values = ports(home)
-    check_ports(values)
+    # Config Admin can replay the previous home's HTTP ports, accounts and session policy before
+    # snapshot_0 is read. A regular assemble (including IDEA's before-run task) creates a fresh cache.
+    launch = directory / 'launch.json'
+    if (directory / 'configuration/org.eclipse.osgi').exists():
+        previous = json.loads(launch.read_text()).get('dataHome') if launch.is_file() else None
+        if previous != str(home):
+            raise ValueError('Equinox cache belongs to another data home or its owner is unknown. '
+                             'Reassemble the runtime for this KURA_DEV_HOME before reusing it.')
+    values = ports(home, check=True)
     initialize(home, values)
     apply_port_overrides(home, values, react=saved.get('ui') in ('react', 'dual'))
     configuration = directory / 'configuration'
     configuration.mkdir(exist_ok=True)
     template = (ROOT / 'src/main/resources/kura.properties').read_text()
     template = template.replace('@KURA_DEV_HOME@', properties_escape(home))
+    if (directory / 'skin').is_dir() and 'kura.style.dir' not in template:
+        template += f'\nkura.style.dir={properties_escape(directory / "skin")}\n'
     if network_provider == 'netplan':
         template = template.replace('kura.have.net.admin=false', 'kura.have.net.admin=true')
     (configuration / 'kura.properties').write_text(template)
@@ -378,22 +420,22 @@ def prepare(profile, network_provider='none'):
                f'-Dlog4j.configurationFile={(configuration / "log4j.xml").as_uri()}',
                f'-Ddpa.configuration={home / "framework/dpa.properties"}', f'-Dkura.home={home}',
                f'-Dkura.data={home / "data"}', f'-Dkura.snapshots={home / "user/snapshots"}',
-               f'-Dfelix.fileinstall.dir={home / "load"}',
-               f'-Dorg.osgi.service.http.port={values["KURA_HTTP_PORT"]}',
-               '--add-modules=ALL-SYSTEM']
+               f'-Dfelix.fileinstall.dir={home / "load"}', '--add-modules=ALL-SYSTEM']
+    if values['KURA_HTTP_PORT'] is not None:
+        options.append(f'-Dorg.osgi.service.http.port={values["KURA_HTTP_PORT"]}')
     options += agent_options
     options += ['--add-opens=java.base/' + package + '=ALL-UNNAMED' for package in
                 ['jdk.internal.misc', 'java.lang', 'javax.net.ssl', 'java.nio', 'java.security', 'java.io']]
     (directory / 'jvm.args').write_text('\n'.join('"' + option.replace('\\', '\\\\').replace('"', '\\"') + '"' for option in options) + '\n')
-    (directory / 'launch.json').write_text(json.dumps({'profile': profile, 'networkProvider': network_provider,
-                                                    'dataHome': str(home), 'ports': values}, indent=2) + '\n')
+    launch.write_text(json.dumps({'profile': profile, 'networkProvider': network_provider,
+                                  'dataHome': str(home), 'ports': values}, indent=2) + '\n')
 
 
 def assemble(profile, network_provider='none', ui=DEFAULT_UI):
     guard(profile, network_provider)
     directory = runtime_directory(network_provider)
     bridge_options(network_provider)  # Validate before replacing a runtime or initializing data.
-    check_ports(ports(data_home(profile, network_provider)))
+    ports(data_home(profile, network_provider), check=True)
     spec, framework_properties = profile_spec(network_provider, ROOT)
     spec['bundles'] = selected_bundles(spec['bundles'], ui)
     sources = {coordinate: ROOT / 'target/bundle-cache' / filename(coordinate) for coordinate in
@@ -430,6 +472,8 @@ def assemble(profile, network_provider='none', ui=DEFAULT_UI):
                               'bundleVersion': headers['Bundle-Version'], 'sha256': digest(source),
                               'source': 'maven:' + spec[role], 'path': role + '.jar'})
         (staging / 'configuration').mkdir()
+        if ui in ('dual', 'web2'):
+            stage_web2_icons(staging)
         # Equinox resolves relative reference URLs against osgi.install.area.
         lines = ['osgi.bundles=' + ','.join(locations), 'osgi.framework=file:framework.jar',
                  'osgi.bundles.defaultStartLevel=' + str(spec['defaultStartLevel']),
