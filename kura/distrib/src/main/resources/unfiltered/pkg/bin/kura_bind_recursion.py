@@ -90,7 +90,7 @@ def profile():
     return None
 
 
-def render(kind, original):
+def render(kind, original, *, server_rule=False):
     expect(kind in FAMILIES, 'unknown address family')
     legacy = config.sha(original) in LEGACY
     if not legacy:
@@ -99,7 +99,13 @@ def render(kind, original):
     lines = ['// Managed by kura-core for standalone recursion. See /etc/kura/bind-recursion.disabled.',
              'view "site-recursion" IN {']
     if kind != 'dual':
-        lines.append('\tquery-source-v6 none;' if kind == 'ipv4' else '\tquery-source none;')
+        # BIND 9.18 has no "none" query source. Its server policy excludes
+        # peers of the unavailable family without disabling client listeners.
+        if server_rule:
+            peer = '::/0' if kind == 'ipv4' else '0.0.0.0/0'
+            lines.append(f'\tserver {peer} {{ bogus yes; }};')
+        else:
+            lines.append('\tquery-source-v6 none;' if kind == 'ipv4' else '\tquery-source none;')
     lines.extend(('\tzone "." {', '\t\ttype mirror;', '\t\tfile "site-root.db";',
                   '\t\tnotify no;', '\t\tallow-transfer { none; };'))
     if kind != 'dual':
@@ -113,6 +119,12 @@ def render(kind, original):
 
 def read(path):
     return snapshot(path, config.LIMIT, lambda stream: stream.read())
+
+
+def candidates(kind, original):
+    yield render(kind, original)
+    if kind != 'dual':
+        yield render(kind, original, server_rule=True)
 
 
 def inspect_site():
@@ -135,7 +147,7 @@ def inspect_site():
     original = read(saved) if os.path.lexists(saved) else current
     expect((files.get(str(path)) == config.md5(original) or
             (path.name == 'named.conf.root-hints' and config.sha(original) in LEGACY)), 'site owns root include')
-    expect(current == original or any(current == render(kind, original) for kind in FAMILIES),
+    expect(current == original or any(current in candidates(kind, original) for kind in FAMILIES),
            'root include changed since installation')
     return path, saved, original, current, main, stamp(meta)
 
@@ -182,6 +194,24 @@ def reload():
                    env=broker.ENVIRONMENT, check=True, timeout=8, capture_output=True)
 
 
+def validate_choice(path, main, choices, kind):
+    try:
+        validate(path, main, choices[0])
+        return choices[0]
+    except subprocess.CalledProcessError as error:
+        # Retry ONLY the parser's specific rejection of the new keyword.
+        # Do not mask a broken zone, package check, reload or restore.
+        family = b'IPv6' if kind == 'ipv4' else b'IPv4'
+        reason = b': expected ' + family + b" address or '*' near 'none'"
+        lines = (error.stdout or b'').splitlines() + (error.stderr or b'').splitlines()
+        if (len(choices) != 2 or error.returncode != 1
+                or error.cmd[:2] != [str(config.CHECKER), '-z']
+                or len(lines) != 1 or not lines[0].endswith(reason)):
+            raise
+    validate(path, main, choices[1])
+    return choices[1]
+
+
 def reconcile(restore):
     restoring = restore or os.path.lexists(DISABLED)
     if restoring and not any(STATE.glob('named.conf.*.original')):
@@ -193,8 +223,8 @@ def reconcile(restore):
     kind = 'restore' if restoring else profile()
     if not kind:
         return 'no usable upstream route, retaining current settings'
-    candidate = original if restoring else render(kind, original)
-    if current == candidate:
+    choices = (original,) if restoring else tuple(candidates(kind, original))
+    if current in choices:
         return kind + ' unchanged'
     # Do not publish during a managed LAN operation or alongside local zone
     # edits. No broker journal entry, grant, main config or runtime flag changes.
@@ -203,7 +233,7 @@ def reconcile(restore):
         expect(not broker.STATE.exists() or not any(broker.STATE.iterdir()), 'Kura broker state exists')
     unchanged()
     target = broker.target()
-    validate(path, main, candidate)
+    candidate = validate_choice(path, main, choices, kind)
     if not os.path.lexists(saved):
         atomic(saved, original, 0o600, unchanged, 0)
     unchanged()

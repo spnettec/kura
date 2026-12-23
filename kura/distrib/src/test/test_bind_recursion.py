@@ -54,6 +54,12 @@ class Routes(unittest.TestCase):
 
 
 class Publication(unittest.TestCase):
+    @staticmethod
+    def unsupported(family=6):
+        return subprocess.CalledProcessError(
+            1, [str(service.config.CHECKER), '-z', '/test'],
+            output=f"/test:5: expected IPv{family} address or '*' near 'none'\n".encode())
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -107,6 +113,58 @@ class Publication(unittest.TestCase):
         with patch.object(service.broker, 'target', return_value=('fixed', 'inactive', '')):
             service.reconcile(False)
         self.assertEqual([], self.applied)
+
+    def test_old_parser_validates_alternate_once_and_retains_client_zones(self):
+        for kind, excluded, peer in (('ipv4', 6, b'::/0'), ('ipv6', 4, b'0.0.0.0/0')):
+            with self.subTest(kind=kind), patch.object(service, 'profile', return_value=kind), \
+                    patch.object(service, 'validate', side_effect=[self.unsupported(excluded), None]) as check:
+                service.reconcile(False)
+                self.assertEqual(2, check.call_count)
+                active = self.root.read_bytes()
+                self.assertEqual(check.call_args_list[1].args[2], active)
+                self.assertIn(b'server ' + peer + b' { bogus yes; };', active)
+                self.assertNotIn(b'query-source', active)
+                self.assertNotIn(b'listen-on', active)
+                self.assertIn(LOCAL, service.render(kind, HINT + LOCAL, server_rule=True))
+                self.assertEqual(HINT, self.saved.read_bytes())
+                inode = self.root.stat().st_ino
+                self.assertEqual(kind + ' unchanged', service.reconcile(False))
+                self.assertEqual(inode, self.root.stat().st_ino)
+                self.assertEqual(2, check.call_count)
+        with patch.object(service, 'profile', return_value='dual'):
+            service.reconcile(False)
+        self.assertNotIn(b'bogus', self.root.read_bytes())
+        service.reconcile(True)
+        self.assertEqual(HINT, self.root.read_bytes())
+
+    def test_legacy_form_needs_an_exact_syntax_error_and_full_validation(self):
+        wrong_command = self.unsupported()
+        wrong_command.cmd = ['dpkg-query', '-S', 'test']
+        multiple = self.unsupported()
+        multiple.stderr = b'other zone error'
+        for error in (wrong_command, multiple, self.unsupported(4),
+                      subprocess.CalledProcessError(1, [str(service.config.CHECKER), '-z'], stderr=b'zone error')):
+            with self.subTest(error=error), patch.object(service, 'validate', side_effect=error) as check:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    service.reconcile(False)
+                check.assert_called_once()
+        with patch.object(service, 'validate', side_effect=[self.unsupported(), self.unsupported()]):
+            with self.assertRaises(subprocess.CalledProcessError):
+                service.reconcile(False)
+        self.assertEqual(HINT, self.root.read_bytes())
+        self.assertFalse(self.saved.exists())
+        self.assertFalse(self.applied)
+
+    def test_restore_and_dual_do_not_substitute_policy_on_checker_failure(self):
+        service.reconcile(False)
+        with patch.object(service, 'profile', return_value='dual'):
+            for restore in (True, False):
+                with patch.object(service, 'validate', side_effect=self.unsupported()) as check:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        service.reconcile(restore)
+                    check.assert_called_once()
+        self.assertEqual(service.render('ipv4', HINT), self.root.read_bytes())
+        self.assertEqual(HINT, self.saved.read_bytes())
 
     def test_conflict_and_invalid_candidate_leave_site_untouched(self):
         with patch.object(service, 'validate', side_effect=ValueError):

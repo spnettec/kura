@@ -15,6 +15,8 @@
 | 双栈 | 保留 BIND 的两种协议 | BIND 内置列表 |
 | 暂时都不可用 | 保留现有配置 | 等待后续复查 |
 
+表中单栈语法适用于 BIND 9.20。Ubuntu 24.04 的 BIND 9.18 不接受查询源 `none`。仅当已核验的 `named-checkconf -z` 明确报告该地址族不接受 `none` 时，安装器才改用 [BIND 9.18 的远端服务器规则](https://bind9.readthedocs.io/en/v9.18.39/reference.html#namedconf-statement-bogus)，并重新验证完整配置。仅 IPv4 时排除 `::/0` 上的上游，仅 IPv6 时排除 `0.0.0.0/0` 上的上游。两种写法都保留本机正反向区、客户端双栈监听和 AAAA 查询。路由和策略不变时不反复迁移语法。未通过校验时保留原文件。
+
 本地根区镜像使用 `site-recursion` 视图和 `/var/cache/bind/site-root.db`，禁止向客户端转送整区。首次传送和按期刷新要求允许出站 TCP 53。BIND 负责校验根区并处理镜像不可用时的递归。镜像仅保存根区，其他查询仍可能经历多轮外网委派。5 秒是现场实测目标，不能作为网络延迟上限。参见 [BIND 根区镜像](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-type%20mirror) 和 [IPv6 查询源](https://bind9.readthedocs.io/en/v9.20.24/reference.html#namedconf-statement-query-source-v6)。
 
 ## 核验与恢复
