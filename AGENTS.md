@@ -226,11 +226,12 @@ WARN  Error creating configuration with pid: <pid> and factory pid: <factoryPid>
 
 ### 同步 Eclipse Kura
 
-- 不能用 `git merge -s ours` 来跳过单个 commit——会把 ancestor 也吞掉
-- YOFC 设计偏离 upstream 的 commit 通过 plumbing `commit-tree` 显式构造合并节点（详见 memory）
-- Sibling 拆分 + GPIO/Command/Bluetooth/Driver 等的删除已写进 upstream skip list
-- 2026-11-28 整批合并的实际做法、延后 cherry-pick 清单见工作空间根 `AGENTS.md` § 上游同步策略。
-  **移植上游 bundle 代码后先查 `META-INF/MANIFEST.MF` 的 `Import-Package` 与 `OSGI-INF/*.xml`**：
+- 从 2026-12-24 起使用单父提交逐条移植。上游审查进度与 fork 分支位置分别记录。保留已有合并历史，后续不创建 `-s ours` 合并或人工多父提交。
+- 开始前从工作空间知识库 `projects/工作空间总览.md` 的“上游检查点”读取当前仓已审查的完整 SHA。核对 `origin` 指向 `eclipse/kura`，再运行 `git fetch --no-tags origin develop`。
+- 用 `git merge-base --is-ancestor "$checkpoint" origin/develop` 确认历史连续，再按 `git rev-list --reverse --topo-order "$checkpoint"..origin/develop` 逐项复核。缺少对象或历史改写时保留旧检查点，先补齐历史或比对差异。
+- 适用的普通提交用 `git cherry-pick -x <sha>` 保留来源。拆仓移植或局部适配时在正文写明原始 SHA 和理由。已由 YOFC 实现、明确移除、暂缓的改动分别登记。既有 sibling 边界、国际化、快照和移除清单继续有效。
+- 复核验证结果后，仅把检查点推进到已完整处置的连续区间。跨仓策略与历史延后项见工作空间根 `AGENTS.md` 的“上游同步策略”。
+- **移植上游 bundle 代码后先查 `META-INF/MANIFEST.MF` 的 `Import-Package` 与 `OSGI-INF/*.xml`**：
   本仓库的 DS 元数据是手写 XML，上游的 `@Reference` 注解不生效，漏声明只会在真实 Equinox 测试里暴露。
 
 ## 常用开发模式
