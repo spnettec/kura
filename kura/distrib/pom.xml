@@ -2467,17 +2467,6 @@
                 </exclusion>
             </exclusions>
         </dependency>
-        <dependency>
-            <groupId>tools.jackson.module</groupId>
-            <artifactId>jackson-module-jaxb-annotations</artifactId>
-            <version>3.2.0</version>
-            <exclusions>
-                <exclusion>
-                    <groupId>*</groupId>
-                    <artifactId>*</artifactId>
-                </exclusion>
-            </exclusions>
-        </dependency>
     </dependencies>
     <build>
         <extensions>
@@ -2938,7 +2927,6 @@
                                     jackson-core,
                                     jackson-databind,
                                     jackson-dataformat-yaml,
-                                    jackson-module-jaxb-annotations,
                                     jakarta.jms-api,
                                     jspecify,
                                     minimal-json,

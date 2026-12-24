@@ -914,11 +914,6 @@
             <version>${tools.jackson.version}</version>
         </dependency>
         <dependency>
-            <groupId>tools.jackson.module</groupId>
-            <artifactId>jackson-module-jaxb-annotations</artifactId>
-            <version>${tools.jackson.version}</version>
-        </dependency>
-        <dependency>
             <groupId>tools.jackson.dataformat</groupId>
             <artifactId>jackson-dataformat-yaml</artifactId>
             <version>${tools.jackson.version}</version>

@@ -117,6 +117,22 @@
                 <artifactId>maven-antrun-plugin</artifactId>
                 <version>3.1.0</version>
                 <executions>
+                    <!-- copy-dependencies does not prune old files on incremental builds.
+                         Remove the retired javax.xml.bind adapter before staging the new plugin set. -->
+                    <execution>
+                        <id>prune-legacy-jaxb-adapter</id>
+                        <phase>initialize</phase>
+                        <goals><goal>run</goal></goals>
+                        <configuration>
+                            <target>
+                                <delete>
+                                    <fileset dir="${project.build.directory}/${dist.assembly.name}/plugins/6"
+                                             includes="jackson-module-jaxb-annotations-*.jar"
+                                             erroronmissingdir="false" followsymlinks="false"/>
+                                </delete>
+                            </target>
+                        </configuration>
+                    </execution>
                     <execution>
                         <id>embed-preinstall-encryption-key-policy</id>
                         <phase>prepare-package</phase>

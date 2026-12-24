@@ -1384,14 +1384,6 @@
 									<transitive>false</transitive>
 								</artifact>
 								-->
-                                <!-- Already native OSGi (BSN=tools.jackson.module.jackson-module-jaxb-annotations); no pde-deps wrap consumer. Kept commented for future Manifest tweaks. -->
-                                <!--
-								<artifact>
-									<id>tools.jackson.module:jackson-module-jaxb-annotations:${tools.jackson.version}</id>
-									<source>true</source>
-									<transitive>false</transitive>
-								</artifact>
-								-->
                                 <!-- Already native OSGi (BSN=tools.jackson.dataformat.jackson-dataformat-yaml); no pde-deps wrap consumer. Kept commented for future Manifest tweaks. -->
                                 <!--
 								<artifact>

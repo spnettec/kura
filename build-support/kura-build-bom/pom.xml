@@ -1290,11 +1290,6 @@
                 <artifactId>jackson-dataformat-yaml</artifactId>
                 <version>3.2.0</version>
             </dependency>
-            <dependency>
-                <groupId>tools.jackson.module</groupId>
-                <artifactId>jackson-module-jaxb-annotations</artifactId>
-                <version>3.2.0</version>
-            </dependency>
         </dependencies>
     </dependencyManagement>
 </project>
