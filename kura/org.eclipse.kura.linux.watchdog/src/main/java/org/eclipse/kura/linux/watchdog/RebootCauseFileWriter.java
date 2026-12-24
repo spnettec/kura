@@ -15,6 +15,9 @@ package org.eclipse.kura.linux.watchdog;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,10 +57,10 @@ public class RebootCauseFileWriter {
 
     public static void writeRebootCause(
             final String rebootCauseFilePath, final String cause, final Instant failureTime) {
-        new RebootCauseFileWriter(rebootCauseFilePath).writeRebootCause(cause, failureTime, WRITE_TIMEOUT);
+        new RebootCauseFileWriter(rebootCauseFilePath).writeWithin(cause, failureTime, WRITE_TIMEOUT);
     }
 
-    void writeRebootCause(final String cause, final Instant failureTime, final Duration timeout) {
+    void writeWithin(final String cause, final Instant failureTime, final Duration timeout) {
         final FutureTask<Void> writeTask = new FutureTask<>(() -> writeRebootCause(cause, failureTime), null);
         final Thread writeThread = new Thread(writeTask, "RebootCauseFileWriter");
         writeThread.setDaemon(true);
@@ -82,23 +85,19 @@ public class RebootCauseFileWriter {
         final File rebootCauseFileDir = this.rebootCauseFile.getParentFile();
 
         if (rebootCauseFileDir == null) {
-            logger.warn("failed to determine reboot cause file parent directory", rebootCauseFileDir);
-            return;
-        }
-        rebootCauseFileDir.mkdirs();
-        if (!rebootCauseFileDir.isDirectory()) {
-            logger.warn("failed to create reboot cause file parent directory", rebootCauseFileDir);
+            logger.warn("failed to determine parent directory of reboot cause file {}", this.rebootCauseFile);
             return;
         }
 
         final byte[] content = (failureTime.toEpochMilli() + "\n" + cause + "\n").getBytes(StandardCharsets.UTF_8);
 
         try {
+            Files.createDirectories(rebootCauseFileDir.toPath());
             logger.info("Writing reboot cause file...");
             // Never follow a diagnostic path swapped for a link or a special file.
-            java.nio.file.Path path = this.rebootCauseFile.toPath();
-            if (java.nio.file.Files.exists(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                    && !java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            Path path = this.rebootCauseFile.toPath();
+            if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                 logger.warn("Refusing to replace a non-regular reboot cause file");
                 return;
             }
