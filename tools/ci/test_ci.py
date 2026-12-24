@@ -48,6 +48,21 @@ class ReportCollectionTest(unittest.TestCase):
         self.assertEqual(2, len(result["reports"]))
         self.assertEqual(1, len(result["excluded"]))
 
+    def test_legacy_test_tree_requires_an_explicit_module_test_source_directory(self):
+        for module, directory in (("camel", "test"), ("other", "../test"), ("undeclared", None)):
+            self.report(module, "org.Example$Nested", "surefire-reports", 101, tests=8, source=False)
+            source = self.repo / module / "test/org/Example.java"
+            source.parent.mkdir(parents=True)
+            source.touch()
+            if directory:
+                (self.repo / module / "pom.xml").write_text(
+                    '<project xmlns="http://maven.apache.org/POM/4.0.0"><build>'
+                    f'<testSourceDirectory>{directory}</testSourceDirectory></build></project>')
+        result = reports.collect(self.workspace, ["kura"], 100)
+        self.assertEqual(8, result["totals"]["tests"])
+        self.assertEqual(["kura/camel/test/org/Example.java"], [r["source"] for r in result["reports"]])
+        self.assertEqual(2, len(result["excluded"]))
+
     def test_cli_preserves_failed_reports_and_rejects_empty_current_run(self):
         self.report("a", "org.Failed", "failsafe-reports", 101, errors=1)
         output = self.workspace / "result"

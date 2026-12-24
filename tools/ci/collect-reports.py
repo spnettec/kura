@@ -11,6 +11,18 @@ import subprocess
 import xml.etree.ElementTree as ET
 
 
+def java_source_roots(module):
+    roots = [module / "src/test/java", module / "src/main/java"]
+    # The Camel cloud factory uses Maven's literal test/ override. Do not
+    # accept arbitrary old test trees or resolve arbitrary paths from a POM.
+    legacy, pom = module / "test", module / "pom.xml"
+    if legacy.is_dir() and not legacy.is_symlink() and pom.is_file() and not pom.is_symlink():
+        declared = ET.parse(pom).findtext("{*}build/{*}testSourceDirectory", default="").strip()
+        if declared in ("test", "test/"):
+            roots.append(legacy)
+    return roots
+
+
 def collect(workspace, repositories, since):
     reports, excluded, revisions = {}, [], []
     for name in repositories:
@@ -26,6 +38,7 @@ def collect(workspace, repositories, since):
                 continue
             dirs.remove("target")
             module = Path(root)
+            source_roots = java_source_roots(module)
             for kind in ("surefire-reports", "failsafe-reports"):
                 for report in (module / "target" / kind).glob("TEST-*.xml"):
                     if report.stat().st_mtime < since:
@@ -33,8 +46,7 @@ def collect(workspace, repositories, since):
                     suite = ET.parse(report).getroot()
                     class_name = suite.attrib["name"]
                     source_path = Path(*class_name.split("$", 1)[0].split(".")).with_suffix(".java")
-                    source = next((p for source_set in ("test", "main")
-                                   if (p := module / "src" / source_set / "java" / source_path).is_file()), None)
+                    source = next((p for base in source_roots if (p := base / source_path).is_file()), None)
                     relative = str(report.relative_to(workspace))
                     if source is None:
                         excluded.append({"report": relative, "reason": "No exact current Java source"})
