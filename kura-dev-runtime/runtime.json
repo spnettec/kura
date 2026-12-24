@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "framework": "org.eclipse.platform:org.eclipse.osgi:3.24.100",
-  "launcher": "org.eclipse.platform:org.eclipse.equinox.launcher:1.7.100",
+  "framework": "org.eclipse.platform:org.eclipse.osgi:3.25.0",
+  "launcher": "org.eclipse.platform:org.eclipse.equinox.launcher:1.8.0",
   "defaultStartLevel": 5,
   "frameworkStartLevel": 6,
   "bundles": [
@@ -706,19 +706,19 @@
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.core.contenttype:3.9.800",
+      "coordinates": "org.eclipse.platform:org.eclipse.core.contenttype:3.9.1000",
       "symbolicName": "org.eclipse.core.contenttype"
     },
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.core.jobs:3.15.700",
+      "coordinates": "org.eclipse.platform:org.eclipse.core.jobs:3.15.900",
       "symbolicName": "org.eclipse.core.jobs"
     },
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.equinox.app:1.7.600",
+      "coordinates": "org.eclipse.platform:org.eclipse.equinox.app:1.7.700",
       "symbolicName": "org.eclipse.equinox.app"
     },
     {
@@ -731,7 +731,7 @@
     {
       "startLevel": 2,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.equinox.common:3.20.300",
+      "coordinates": "org.eclipse.platform:org.eclipse.equinox.common:3.21.100",
       "symbolicName": "org.eclipse.equinox.common"
     },
     {
@@ -749,7 +749,7 @@
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.equinox.launcher:1.7.100",
+      "coordinates": "org.eclipse.platform:org.eclipse.equinox.launcher:1.8.0",
       "symbolicName": "org.eclipse.equinox.launcher"
     },
     {
@@ -761,13 +761,13 @@
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.equinox.preferences:3.12.100",
+      "coordinates": "org.eclipse.platform:org.eclipse.equinox.preferences:3.12.200",
       "symbolicName": "org.eclipse.equinox.preferences"
     },
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "org.eclipse.platform:org.eclipse.equinox.registry:3.12.600",
+      "coordinates": "org.eclipse.platform:org.eclipse.equinox.registry:3.12.700",
       "symbolicName": "org.eclipse.equinox.registry"
     },
     {

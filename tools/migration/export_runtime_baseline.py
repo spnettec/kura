@@ -48,8 +48,8 @@ def main():
         if 'Fragment-Host' in headers:
             item['start'] = False
         bundles.append(item)
-    spec = {'schemaVersion': 1, 'framework': 'org.eclipse.platform:org.eclipse.osgi:3.24.100',
-            'launcher': 'org.eclipse.platform:org.eclipse.equinox.launcher:1.7.100',
+    spec = {'schemaVersion': 1, 'framework': 'org.eclipse.platform:org.eclipse.osgi:3.25.0',
+            'launcher': 'org.eclipse.platform:org.eclipse.equinox.launcher:1.8.0',
             'defaultStartLevel': 5, 'frameworkStartLevel': 6,
             'bundles': sorted(bundles, key=lambda x: x['symbolicName'])}
     args.output.parent.mkdir(parents=True, exist_ok=True)

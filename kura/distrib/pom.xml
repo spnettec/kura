@@ -66,7 +66,7 @@
         <kura.install.dir>/opt/eclipse</kura.install.dir>
         <kura.symlink>kura</kura.symlink>
         <target.device>linux</target.device>
-        <org.eclipse.osgi.version>3.24.100</org.eclipse.osgi.version>
+        <org.eclipse.osgi.version>3.25.0</org.eclipse.osgi.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <kura.basedir>${project.basedir}</kura.basedir>
         <kura.build.version>${maven.build.timestamp}</kura.build.version>
@@ -75,7 +75,7 @@
         <!-- properties used for repository upload on artifactory -->
         <kura.repo.distribution>kura-6</kura.repo.distribution>
         <kura.repo.module>base</kura.repo.module>
-        <org.eclipse.equinox.launcher.version>1.7.100</org.eclipse.equinox.launcher.version>
+        <org.eclipse.equinox.launcher.version>1.8.0</org.eclipse.equinox.launcher.version>
         <kura.version>${project.version}</kura.version>
     </properties>
     <organization>
@@ -1678,7 +1678,7 @@
         <dependency>
             <groupId>org.eclipse.platform</groupId>
             <artifactId>org.eclipse.equinox.common</artifactId>
-            <version>3.20.300</version>
+            <version>3.21.100</version>
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>
@@ -1711,7 +1711,7 @@
         <dependency>
             <groupId>org.eclipse.platform</groupId>
             <artifactId>org.eclipse.equinox.launcher</artifactId>
-            <version>1.7.100</version>
+            <version>1.8.0</version>
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>
@@ -1733,7 +1733,7 @@
         <dependency>
             <groupId>org.eclipse.platform</groupId>
             <artifactId>org.eclipse.equinox.registry</artifactId>
-            <version>3.12.600</version>
+            <version>3.12.700</version>
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>
@@ -1766,7 +1766,7 @@
         <dependency>
             <groupId>org.eclipse.platform</groupId>
             <artifactId>org.eclipse.osgi</artifactId>
-            <version>3.24.100</version>
+            <version>3.25.0</version>
             <exclusions>
                 <exclusion>
                     <groupId>*</groupId>

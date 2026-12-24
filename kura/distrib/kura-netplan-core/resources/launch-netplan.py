@@ -69,7 +69,7 @@ def main():
             '-Ddpa.configuration=' + str(STATE / 'packages/dpa.properties'),
             '-Dlog4j.configurationFile=file:' + str(HOME / 'log4j/log4j.xml'),
             '-Dlog4j2.disable.jmx=true', '-Djdk.tls.trustNameService=false', '-Declipse.ignoreApp=true',
-            '-jar', str(HOME / 'plugins/org.eclipse.equinox.launcher-1.7.100.jar'),
+            '-jar', str(HOME / 'plugins/org.eclipse.equinox.launcher-1.8.0.jar'),
             '-configuration', str(config), '-consoleLog']
     # CryptoServiceImpl accepts the environment; keep the key out of argv and logs.
     os.environ['KURA_CRYPTO_SECRET_KEY'] = key

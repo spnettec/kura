@@ -2522,20 +2522,20 @@
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.core.contenttype</artifactId>
-                                    <version>3.9.800</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.core.contenttype-3.9.800.jar</destFileName>
+                                    <version>3.9.1000</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.core.contenttype-3.9.1000.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.core.jobs</artifactId>
-                                    <version>3.15.700</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.core.jobs-3.15.700.jar</destFileName>
+                                    <version>3.15.900</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.core.jobs-3.15.900.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.equinox.app</artifactId>
-                                    <version>1.7.600</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.app-1.7.600.jar</destFileName>
+                                    <version>1.7.700</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.app-1.7.700.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.kura</groupId>
@@ -2546,8 +2546,8 @@
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.equinox.common</artifactId>
-                                    <version>3.20.300</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.common-3.20.300.jar</destFileName>
+                                    <version>3.21.100</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.common-3.21.100.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
@@ -2564,8 +2564,8 @@
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.equinox.launcher</artifactId>
-                                    <version>1.7.100</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.launcher-1.7.100.jar</destFileName>
+                                    <version>1.8.0</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.launcher-1.8.0.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
@@ -2576,14 +2576,14 @@
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.equinox.preferences</artifactId>
-                                    <version>3.12.100</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.preferences-3.12.100.jar</destFileName>
+                                    <version>3.12.200</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.preferences-3.12.200.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.equinox.registry</artifactId>
-                                    <version>3.12.600</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.registry-3.12.600.jar</destFileName>
+                                    <version>3.12.700</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.equinox.registry-3.12.700.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
@@ -2606,8 +2606,8 @@
                                 <artifactItem>
                                     <groupId>org.eclipse.platform</groupId>
                                     <artifactId>org.eclipse.osgi</artifactId>
-                                    <version>3.24.100</version>
-                                    <destFileName>org.eclipse.platform-org.eclipse.osgi-3.24.100.jar</destFileName>
+                                    <version>3.25.0</version>
+                                    <destFileName>org.eclipse.platform-org.eclipse.osgi-3.25.0.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.glassfish.hk2.external</groupId>
