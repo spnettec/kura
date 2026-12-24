@@ -118,17 +118,22 @@
                 <version>3.1.0</version>
                 <executions>
                     <!-- copy-dependencies does not prune old files on incremental builds.
-                         Remove the retired javax.xml.bind adapter before staging the new plugin set. -->
+                         Stage only the selected Jackson lines, without the retired javax.xml.bind adapter. -->
                     <execution>
-                        <id>prune-legacy-jaxb-adapter</id>
+                        <id>prune-staged-jackson</id>
                         <phase>initialize</phase>
                         <goals><goal>run</goal></goals>
                         <configuration>
                             <target>
                                 <delete>
                                     <fileset dir="${project.build.directory}/${dist.assembly.name}/plugins/6"
-                                             includes="jackson-module-jaxb-annotations-*.jar"
-                                             erroronmissingdir="false" followsymlinks="false"/>
+                                             erroronmissingdir="false" followsymlinks="false">
+                                        <include name="jackson-module-jaxb-annotations-*.jar"/>
+                                        <include name="jackson-annotations-*.jar"/>
+                                        <include name="jackson-core-*.jar"/>
+                                        <include name="jackson-databind-*.jar"/>
+                                        <include name="jackson-dataformat-yaml-*.jar"/>
+                                    </fileset>
                                 </delete>
                             </target>
                         </configuration>

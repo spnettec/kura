@@ -36,9 +36,9 @@ This project leverages the following third party content.
 ### Maven Dependencies
 
 * maven/mavencentral/com.eclipsesource.minimal-json/minimal-json/0.9.5, MIT, approved, CQ10061
-* maven/mavencentral/com.fasterxml.jackson.core/jackson-annotations/2.10.3, Apache-2.0, approved, CQ21280
-* maven/mavencentral/com.fasterxml.jackson.core/jackson-core/2.10.3, Apache-2.0, approved, CQ21186
-* maven/mavencentral/com.fasterxml.jackson.core/jackson-databind/2.10.3, Apache-2.0, approved, CQ21187
+* maven/mavencentral/com.fasterxml.jackson.core/jackson-annotations/2.23, Apache-2.0
+* maven/mavencentral/com.fasterxml.jackson.core/jackson-core/2.23.1, Apache-2.0
+* maven/mavencentral/com.fasterxml.jackson.core/jackson-databind/2.23.1, Apache-2.0
 * maven/mavencentral/com.github.docker-java/docker-java-api/3.2.12, Apache-2.0, approved, clearlydefined
 * maven/mavencentral/com.github.docker-java/docker-java-core/3.2.12, Apache-2.0, approved, clearlydefined
 * maven/mavencentral/com.github.docker-java/docker-java-transport-httpclient5/3.2.12, Apache-2.0, approved, clearlydefined
@@ -242,6 +242,9 @@ This project leverages the following third party content.
 * maven/mavencentral/org.osgi/org.osgi.util.promise/1.3.0, Apache-2.0, approved, #5266
 * maven/mavencentral/org.osgi/org.osgi.util.pushstream/1.1.0, Apache-2.0, approved, #6026
 * maven/mavencentral/org.osgi/org.osgi.util.xml/1.0.2, Apache-2.0, approved, #15377
+* maven/mavencentral/tools.jackson.core/jackson-core/3.3.1, Apache-2.0
+* maven/mavencentral/tools.jackson.core/jackson-databind/3.3.1, Apache-2.0
+* maven/mavencentral/tools.jackson.dataformat/jackson-dataformat-yaml/3.3.1, Apache-2.0
 
 ### Additional Dependencies
 

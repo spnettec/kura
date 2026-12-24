@@ -20,19 +20,19 @@
   {
     "startLevel": 5,
     "start": true,
-    "coordinates": "com.fasterxml.jackson.core:jackson-annotations:2.22",
+    "coordinates": "com.fasterxml.jackson.core:jackson-annotations:2.23",
     "symbolicName": "com.fasterxml.jackson.core.jackson-annotations"
   },
   {
     "startLevel": 5,
     "start": true,
-    "coordinates": "com.fasterxml.jackson.core:jackson-core:2.22.0",
+    "coordinates": "com.fasterxml.jackson.core:jackson-core:2.23.1",
     "symbolicName": "com.fasterxml.jackson.core.jackson-core"
   },
   {
     "startLevel": 5,
     "start": true,
-    "coordinates": "com.fasterxml.jackson.core:jackson-databind:2.22.0",
+    "coordinates": "com.fasterxml.jackson.core:jackson-databind:2.23.1",
     "symbolicName": "com.fasterxml.jackson.core.jackson-databind"
   },
   {

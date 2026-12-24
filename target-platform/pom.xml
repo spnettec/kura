@@ -157,11 +157,11 @@
         <vertx.version>5.2.1</vertx.version>
         <org.apache.groovy.version>5.0.5</org.apache.groovy.version>
         <commons-text.version>1.13.1</commons-text.version>
-        <!-- Jackson 2.x: annotations 只发到 2.22（系列内无 patch release），core / databind 跟到 2.22.0 -->
-        <com.fasterxml.jackson.annotations.version>2.22</com.fasterxml.jackson.annotations.version>
-        <com.fasterxml.jackson.core.version>2.22.0</com.fasterxml.jackson.core.version>
-        <com.fasterxml.jackson.databind.version>2.22.0</com.fasterxml.jackson.databind.version>
-        <tools.jackson.version>3.2.0</tools.jackson.version>
+        <!-- Jackson 2 and 3 share annotations. This artifact uses a two-part version. -->
+        <com.fasterxml.jackson.annotations.version>2.23</com.fasterxml.jackson.annotations.version>
+        <com.fasterxml.jackson.core.version>2.23.1</com.fasterxml.jackson.core.version>
+        <com.fasterxml.jackson.databind.version>2.23.1</com.fasterxml.jackson.databind.version>
+        <tools.jackson.version>3.3.1</tools.jackson.version>
         <commons-configuration2.version>2.12.0</commons-configuration2.version>
         <org.yaml.snakeyaml.mvn.version>2.6</org.yaml.snakeyaml.mvn.version>
         <org.snakeyaml.engine.mvn.version>3.0.1</org.snakeyaml.engine.mvn.version>
