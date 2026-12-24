@@ -306,7 +306,11 @@ public class FilesystemKeystoreServiceImpl extends BaseKeystoreService {
                         && this.configurationService.getComponentConfiguration(pid).getDefinition() != null) {
                     this.configurationService.updateConfiguration(pid, props);
                     try {
-                        file.retirePassword(record);
+                        // Configuration can acknowledge before its callback finishes writing the store.
+                        // Wait for that writer here, without holding the monitor across updateConfiguration.
+                        synchronized (this.keystoreLock) {
+                            file.retirePassword(record);
+                        }
                     } catch (IOException | NoSuchAlgorithmException e) {
                         logger.warn("Failed to retire completed keystore password change", e);
                     }
