@@ -19,6 +19,12 @@ upgrade = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(upgrade)
 
 
+# The last release without a per-installation config.ini.dist shipped this
+# template. It is the ancestor for three-way upgrades, not a runtime pin.
+LEGACY = module.with_name('framework-legacy.ini').read_bytes()
+CURRENT = (module.parents[1] / 'src/main/resources/unfiltered/pkg/framework/config.ini').read_bytes()
+
+
 class UpgradeCopyTest(unittest.TestCase):
     def setUp(self):
         self.fixture = fixtures.LifecycleTest('runTest')
@@ -46,7 +52,7 @@ class UpgradeCopyTest(unittest.TestCase):
     settings = (b'kura.configuration.revision.large.pids=org.eclipse.kura.wire.WireAsset\n'
                 b'kura.snapshots.full.interval=20\n')
 
-    def framework_fixture(self, *, fenced=True, legacy=False):
+    def framework_fixture(self, *, fenced=True, legacy=False, released=False):
         home = self.fixture.physical
         frame = home / 'framework'
         if fenced:
@@ -54,8 +60,9 @@ class UpgradeCopyTest(unittest.TestCase):
                 self.fixture.write(frame / name, b'owner')
         old = b'osgi.framework=old.jar\n'
         new = b'osgi.framework=new.jar\n'
+        if legacy or released:
+            old, new = LEGACY, CURRENT
         if legacy:
-            old = new = module.with_name('framework-legacy.ini').read_bytes()
             embedded = patch.object(postinst_tests.configure, 'CORE_LEGACY_FRAMEWORK', old, create=True)
             embedded.start()
             self.addCleanup(embedded.stop)
@@ -101,6 +108,25 @@ class UpgradeCopyTest(unittest.TestCase):
         self.assertTrue((frame / 'new').is_file())
         self.assertFalse((frame / 'obsolete').exists())
 
+    @unittest.skipUnless(sys.platform == 'linux', 'Linux directory handoff')
+    def test_upgrade_from_packaged_framework_dist_preserves_site_settings(self):
+        frame, _, restore = self.framework_fixture(released=True)
+        restore()
+        restore()
+        self.assertEqual(CURRENT + self.settings, (frame / 'config.ini').read_bytes())
+        self.assertEqual(CURRENT, (frame / 'config.ini.dist').read_bytes())
+
+    def test_framework_jar_is_upgraded_alongside_site_settings(self):
+        merge = postinst_tests.configure.merge_framework_config
+        previous_jar = rb'osgi.framework=file\:plugins/org.eclipse.osgi-3.24.100.jar'
+        self.assertIn(previous_jar, LEGACY.splitlines())
+        self.assertNotIn(previous_jar, CURRENT.splitlines())
+        # Both installs lacking a .dist and installs with the previous
+        # factory .dist must follow the framework actually in the new deb.
+        self.assertEqual(CURRENT + self.settings, merge(LEGACY + self.settings, LEGACY, CURRENT))
+        custom = LEGACY.replace(previous_jar, b'osgi.framework=file:site.jar') + self.settings
+        self.assertIn(b'osgi.framework=file:site.jar', merge(custom, LEGACY, CURRENT).splitlines())
+
     def test_only_unchanged_factory_lines_are_rebased(self):
         merge = postinst_tests.configure.merge_framework_config
         old = b'a=1\nb=2\nc=3\n'
@@ -132,7 +158,7 @@ class UpgradeCopyTest(unittest.TestCase):
                 restore()
         restore()
         restore()
-        self.assertEqual(module.with_name('framework-legacy.ini').read_bytes() + self.settings,
+        self.assertEqual(CURRENT + self.settings,
                          (frame / 'config.ini').read_bytes())
         self.assertEqual(0o640, (frame / 'config.ini').stat().st_mode & 0o777)
 
