@@ -11,5 +11,15 @@ if [[ -n "${KURA_PMD_RULESET:-}" ]]; then
     args+=("-Den50716.ruleset=$KURA_PMD_RULESET")
 fi
 rm -f target/pmd.xml
-"${MVN:-mvn}" "${args[@]}" pmd:aggregate-pmd-check@en50716
+# The check goal forks one report per module with Maven's default rules,
+# including on generated vendor sources. Run the configured aggregate once.
+"${MVN:-mvn}" "${args[@]}" pmd:aggregate-pmd
 test -s target/pmd.xml
+python3 - <<'PY'
+import xml.etree.ElementTree as ET
+
+report = ET.parse("target/pmd.xml").getroot()
+if report.tag.split("}")[-1] != "pmd" or any(
+        item.tag.split("}")[-1] in {"error", "configerror"} for item in report.iter()):
+    raise SystemExit("Incomplete PMD report. Check target/pmd.xml for analysis errors.")
+PY

@@ -445,11 +445,8 @@
                             <rulesets>
                                 <ruleset>${en50716.ruleset}</ruleset>
                             </rulesets>
-                            <failOnViolation>false</failOnViolation>
-                            <printFailingErrors>true</printFailingErrors>
                             <includeTests>false</includeTests>
-                            <!-- plugin level, not execution level: the forked aggregate-pmd does not see the
-                                 configuration of the execution that forks it -->
+                            <!-- Both modules compile generated third-party sources. -->
                             <excludeRoots>
                                 <excludeRoot>${project.basedir}/org.eclipse.equinox.cm.yofc</excludeRoot>
                                 <excludeRoot>${project.basedir}/org.apache.aries.spifly.yofc</excludeRoot>
@@ -474,18 +471,6 @@
                                 <version>${pmd.version}</version>
                             </dependency>
                         </dependencies>
-                        <executions>
-                            <!-- on demand only: one consolidated report (kura/target/pmd.xml) for all the bundles:
-                                 mvn -f kura/pom.xml pmd:aggregate-pmd-check@en50716 -->
-                            <execution>
-                                <id>en50716</id>
-                                <goals>
-                                    <goal>aggregate-pmd-check</goal>
-                                </goals>
-                                <phase>none</phase>
-                                <inherited>false</inherited>
-                            </execution>
-                        </executions>
                     </plugin>
                 </plugins>
             </build>

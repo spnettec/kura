@@ -63,6 +63,25 @@ class ReportCollectionTest(unittest.TestCase):
         self.assertEqual(["kura/camel/test/org/Example.java"], [r["source"] for r in result["reports"]])
         self.assertEqual(2, len(result["excluded"]))
 
+    def test_pmd_runs_one_aggregate_report_and_requires_complete_current_xml(self):
+        script = self.repo / "tools/ci/pmd.sh"
+        script.parent.mkdir(parents=True)
+        shutil.copy2(TOOLS / "pmd.sh", script)
+        report = self.repo / "kura/target/pmd.xml"
+        report.parent.mkdir(parents=True)
+        maven = self.repo / "probe"
+        maven.write_text('#!/bin/bash\nset -eu\n[[ "${!#}" == "pmd:aggregate-pmd" ]] || exit 22\n'
+                          'if [[ -n "$REPORT" ]]; then printf "%s" "$REPORT" > target/pmd.xml; fi\n')
+        maven.chmod(0o755)
+        for xml, ok in (('<pmd><file><violation/></file></pmd>', True), ('<pmd/>', True),
+                        ('<pmd xmlns="urn:pmd"><error/></pmd>', False), ('<pmd><configerror/></pmd>', False),
+                        ('<unexpected/>', False), ('', False)):
+            with self.subTest(xml=xml):
+                report.write_text('<pmd/>')
+                run = subprocess.run(["bash", script], env={**os.environ, "MVN": str(maven), "REPORT": xml},
+                                     capture_output=True)
+                self.assertEqual(ok, run.returncode == 0, run.stderr)
+
     def test_cli_preserves_failed_reports_and_rejects_empty_current_run(self):
         self.report("a", "org.Failed", "failsafe-reports", 101, errors=1)
         output = self.workspace / "result"

@@ -103,8 +103,13 @@ the wrapper itself does not launch the application.
 After the workspace build, run `bash tools/ci/pmd.sh` in the Core repository.
 On a prepared Jenkins agent, set `KURA_PMD=1` to archive the aggregate report
 from `kura/target/pmd.xml` relative to this repository. The script honors
-`MVN` and `KURA_MAVEN_REPO`. PMD findings are informational. Failure to run
-the analysis or produce a new report fails the requested stage.
+`MVN` and `KURA_MAVEN_REPO`. It invokes `pmd:aggregate-pmd` once with the
+`en50716` profile. Using the check goal here would also launch per-module
+reports with default rules on generated Equinox and Aries sources.
+
+Rule violations are informational. A missing or malformed report or a
+reported processing or rule configuration error fails the stage. The script
+deletes the previous report before each run to avoid archiving stale results.
 
 The Maven profile pins the Eclipse Kura Basic Integrity rules to one upstream
 revision. For an offline build, cache the Maven artifacts and point
