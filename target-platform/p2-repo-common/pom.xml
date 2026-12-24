@@ -50,11 +50,6 @@
                                         <Multi-Release>true</Multi-Release>
                                     </instructions>
                                 </artifact>
-                                <!-- java-jwt wrapped as a real OSGi bundle so
-								     org.eclipse.kura.core.token.jwt can Import-Package it instead of
-								     embedding on Bundle-ClassPath (embed jars make Tycho emit a
-								     classifier-with-slash maven coordinate that Maven 3.10's
-								     resolver validator rejects). -->
                                 <artifact>
                                     <id>com.yofc.thirdparty:js-language-repack:24.2.1</id>
                                     <source>false</source>
@@ -85,12 +80,13 @@
                                         <Bundle-SymbolicName>c10n-repack</Bundle-SymbolicName>
                                     </instructions>
                                 </artifact>
+                                <!-- The legacy target consumes a wrapper. The gateway embeds the same JAR. -->
                                 <artifact>
-                                    <id>com.auth0:java-jwt:4.6.0</id>
+                                    <id>com.auth0:java-jwt:4.6.2</id>
                                     <source>false</source>
                                     <transitive>false</transitive>
                                     <instructions>
-                                        <Import-Package>!*</Import-Package>
+                                        <Import-Package>com.fasterxml.jackson.*;version="[2.19,3.0)",javax.crypto,javax.crypto.spec,!com.auth0.jwt.*,*</Import-Package>
                                         <Export-Package>com.auth0.jwt.*</Export-Package>
                                     </instructions>
                                 </artifact>

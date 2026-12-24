@@ -78,7 +78,7 @@
                 <dependency>
                     <groupId>p2.osgi.bundle</groupId>
                     <artifactId>com.auth0.java-jwt</artifactId>
-                    <version>4.6.0</version>
+                    <version>4.6.2</version>
                     <type>jar</type>
                 </dependency>
                 <dependency>

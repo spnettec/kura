@@ -114,7 +114,6 @@
         <dependency>
             <groupId>com.auth0</groupId>
             <artifactId>java-jwt</artifactId>
-            <version>4.6.0</version>
             <scope>compile</scope>
             <exclusions>
                 <exclusion>
@@ -189,9 +188,10 @@
                                 <artifactItem>
                                     <groupId>com.auth0</groupId>
                                     <artifactId>java-jwt</artifactId>
-                                    <version>4.6.0</version>
                                     <outputDirectory>${project.build.outputDirectory}/lib</outputDirectory>
                                     <destFileName>java-jwt.jar</destFileName>
+                                    <!-- The private classpath name is stable across upgrades. -->
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>
