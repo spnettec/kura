@@ -207,23 +207,23 @@ This project leverages the following third party content.
 * maven/mavencentral/org.apache.felix/org.apache.felix.gogo.runtime/1.1.6, Apache-2.0 AND MIT, approved, CQ22929
 * maven/mavencentral/org.apache.felix/org.apache.felix.scr/2.2.12, Apache-2.0, approved, #15367
 * maven/mavencentral/org.eclipse.paho/org.eclipse.paho.client.mqttv3/1.2.5, EPL-2.0 OR BSD-3-Clause, approved, iot.paho (shared YOFC runtime with IP-literal TLS handling)
-* maven/mavencentral/org.eclipse.platform/org.eclipse.core.contenttype/3.9.500, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.core.jobs/3.15.400, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.core.runtime/3.31.100, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.app/1.7.200, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.cm/1.6.100, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.common/3.19.100, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.console/1.4.800, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.event/1.7.100, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.core.contenttype/3.9.1000, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.core.jobs/3.15.900, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.core.runtime/3.35.100, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.app/1.7.700, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.cm/1.6.400, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.common/3.21.100, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.console/1.4.1100, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.event/1.7.300, EPL-2.0, approved, eclipse.platform
 * maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.io/1.1.300, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.launcher/1.6.900, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.metatype/1.6.600, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.preferences/3.11.100, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.registry/3.12.100, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.launcher/1.8.0, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.metatype/1.6.900, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.preferences/3.12.200, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.registry/3.12.700, EPL-2.0, approved, eclipse.platform
 * maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.util/1.1.300, EPL-2.0, approved, eclipse.platform
 * maven/mavencentral/org.eclipse.platform/org.eclipse.equinox.wireadmin/1.0.800, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.osgi.util/3.7.300, EPL-2.0, approved, eclipse.platform
-* maven/mavencentral/org.eclipse.platform/org.eclipse.osgi/3.21.0, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.osgi.util/3.7.400, EPL-2.0, approved, eclipse.platform
+* maven/mavencentral/org.eclipse.platform/org.eclipse.osgi/3.25.0, EPL-2.0, approved, eclipse.platform
 * maven/mavencentral/org.osgi/org.osgi.service.cm/1.6.1, Apache-2.0, approved, #18262
 * maven/mavencentral/org.osgi/org.osgi.service.component/1.5.1, Apache-2.0, approved, #5389
 * maven/mavencentral/org.osgi/org.osgi.service.coordinator/1.0.2, Apache-1.1 AND Apache-2.0, approved, #17662

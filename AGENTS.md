@@ -19,7 +19,7 @@ git/
 ├── kura-container/        ← Container 编排（docker-java 3.2.12 + Jackson 2）
 ├── kura-deployment/       ← 部署代理 + hook + REST packages
 ├── kura-docker/           ← Alpine Docker 镜像（dpkg -x 解包 kura-core.deb + sibling .deb）
-├── kura-management-ui/    ← GWT Web2 管理控制台
+├── kura-management-ui/    ← 本机共享管理后端、默认 React 控制台和可选的 GWT Web2 兼容入口
 ├── kura-management-agent/ ← 独立 Rust 网关 agent（不在 Kura JVM 内）
 ├── kura-management-console/ ← 多网关管理中心（Rust/Axum/Tonic + React/TS）
 ├── kura-networking/       ← linux.net + nm + 防火墙 + 威胁管理 + REST
