@@ -177,21 +177,26 @@ final class KeystoreFile {
             Files.createLink(this.target, staged);
         } else {
             if (encrypted != null) {
-                String previous = PendingStorePassword.fingerprint(this.target, this.path, this.target);
-                var existing = PendingStorePassword.read(staged.getParent(), previous);
-                String scope = PendingStorePassword.scope(pid);
-                if (existing != null) {
-                    if (!existing.previous().equals(previous) || !existing.scope().equals(scope)
-                            || !existing.encrypted().equals(encrypted)) {
-                        throw new IOException("Unresolved keystore password change");
-                    }
-                    existing.removeName(staged.getParent(), existing.replacement());
-                }
-                new PendingStorePassword(previous, PendingStorePassword.fingerprint(staged, this.path, this.target),
-                        scope, encrypted).publish(staged.getParent());
+                stagePasswordChange(staged, encrypted, pid);
             }
             replace(staged);
         }
+    }
+
+    private void stagePasswordChange(Path staged, String encrypted, String pid)
+            throws IOException, NoSuchAlgorithmException {
+        String previous = PendingStorePassword.fingerprint(this.target, this.path, this.target);
+        var existing = PendingStorePassword.read(staged.getParent(), previous);
+        String scope = PendingStorePassword.scope(pid);
+        if (existing != null) {
+            if (!existing.previous().equals(previous) || !existing.scope().equals(scope)
+                    || !existing.encrypted().equals(encrypted)) {
+                throw new IOException("Unresolved keystore password change");
+            }
+            existing.removeName(staged.getParent(), existing.replacement());
+        }
+        new PendingStorePassword(previous, PendingStorePassword.fingerprint(staged, this.path, this.target),
+                scope, encrypted).publish(staged.getParent());
     }
 
     void write(KeyStore store, char[] password)

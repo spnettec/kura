@@ -84,17 +84,14 @@ public final class StagedFileWrite implements AutoCloseable {
 
         @Override
         public void close() throws IOException {
-            try {
-                while (true) {
-                    try {
-                        this.channel.force(true);
-                        return;
-                    } catch (ClosedByInterruptException e) {
-                        reopen(e);
-                    }
+            while (true) {
+                // A retry opens a different channel. Close exactly the one that was forced.
+                try (FileChannel current = this.channel) {
+                    current.force(true);
+                    return;
+                } catch (ClosedByInterruptException e) {
+                    reopen(e);
                 }
-            } finally {
-                this.channel.close();
             }
         }
     }

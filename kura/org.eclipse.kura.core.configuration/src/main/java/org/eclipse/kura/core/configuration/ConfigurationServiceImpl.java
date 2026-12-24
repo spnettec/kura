@@ -2897,7 +2897,7 @@ public class ConfigurationServiceImpl implements ConfigurationService, Configura
                 }
             }
         } catch (java.nio.file.NoSuchFileException e) {
-            // On a fresh install the snapshot directory may not exist yet.
+            logger.debug("No snapshot directory to clean at {}", directory);
         } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException e) {
             logger.warn("Cannot check for interrupted snapshot writes in {}", directory, e);
         }

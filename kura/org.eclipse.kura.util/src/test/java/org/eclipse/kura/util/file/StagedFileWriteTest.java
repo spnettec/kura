@@ -32,6 +32,21 @@ class StagedFileWriteTest {
         assertEquals("replacement", Files.readString(file));
     }
 
+    @Test void closeAfterInterruptForcesTheSameFileAndRestoresInterruptStatus() throws Exception {
+        Path file = Files.createFile(directory.resolve("stage"));
+        try {
+            try (var transaction = new StagedFileWrite(); var out = transaction.open(file)) {
+                out.write(42);
+                out.flush();
+                Thread.currentThread().interrupt();
+            }
+            assertTrue(Thread.currentThread().isInterrupted());
+        } finally {
+            Thread.interrupted();
+        }
+        assertArrayEquals(new byte[] { 42 }, Files.readAllBytes(file));
+    }
+
     @Test void rejectsStageLinks() throws Exception {
         Path target = Files.writeString(directory.resolve("other"), "retained");
         Path file = Files.createSymbolicLink(directory.resolve("stage"), target);
