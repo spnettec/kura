@@ -18,9 +18,10 @@ those instances with Jersey and exercises actual route matching, servlet context
 injection, authentication, authorization, JSON, status codes and response headers.
 
 The stack uses real `IdentityServiceImpl`, password policy, Felix UserAdmin/groups,
-`CryptoServiceImpl` hashing, JWT 4.6.0 signing and verification, and newly generated
-RSA keys/X.509 certificates. No production sources, dependency versions or OSGi
-metadata change; new dependencies are test scoped and use existing managed versions.
+`CryptoServiceImpl` hashing, JWT signing and verification, and newly generated
+RSA keys/X.509 certificates. The original restoration used java-jwt 4.6.0.
+The tests follow the managed dependency, now [4.6.2](../migration/jackson-yaml-boundary.md).
+The restoration itself only added test dependencies.
 
 ## Fixture adaptations
 

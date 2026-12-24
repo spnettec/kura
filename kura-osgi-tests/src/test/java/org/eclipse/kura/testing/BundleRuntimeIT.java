@@ -59,6 +59,20 @@ class BundleRuntimeIT {
         runtime.start(bundles);
     }
 
+    @Test void embeddedJwtResolvesItsCryptoAndMapperDependencies(EquinoxRuntime runtime) throws Exception {
+        runtime.resolve(install(runtime, null));
+        // javax.crypto is in the JDK but is not implicitly visible to an OSGi bundle.
+        Bundle jwt = runtime.bundle(JWT);
+        assertSame(jwt.loadClass(ISSUER).getClassLoader(), jwt.loadClass("com.auth0.jwt.JWT").getClassLoader(),
+                "java-jwt must be private to the Kura JWT bundle");
+        assertSame(javax.crypto.Mac.class, jwt.loadClass("javax.crypto.Mac"));
+        assertSame(javax.crypto.spec.SecretKeySpec.class, jwt.loadClass("javax.crypto.spec.SecretKeySpec"));
+        assertEquals("org.eclipse.osgi", runtime.packageProvider(JWT, "javax.crypto"));
+        assertEquals("org.eclipse.osgi", runtime.packageProvider(JWT, "javax.crypto.spec"));
+        assertEquals("com.fasterxml.jackson.core.jackson-databind",
+                runtime.packageProvider(JWT, "com.fasterxml.jackson.databind.cfg"));
+    }
+
     @Test void registersOnlyAfterConfigurationAndTracksDynamicKeystore(EquinoxRuntime runtime) throws Exception {
         assertThrows(ClassNotFoundException.class, () -> Class.forName(SERVICE));
         start(runtime, null);

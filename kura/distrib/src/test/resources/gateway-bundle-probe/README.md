@@ -18,6 +18,9 @@ It verifies that Jersey and the binding runtime use the same Jakarta XML Binding
 API, round-trips an XML value, exercises both JSON mappers and the YAML mapper,
 checks that JWT uses the packaged Jackson 2 mapper, and signs and verifies
 a test token using the gateway's RS256 algorithm and a temporary key pair.
+The same bundle also signs and verifies HS256, HS384 and HS512 tokens with
+temporary keys and rejects an unrelated key for each algorithm. These checks
+exercise the private Auth0 library. Kura's issuer and verifier remain on RS256.
 Both Jackson lines must use the same annotation classes.
 
 To check a negative case, work in a disposable copy. Keep the shared annotations

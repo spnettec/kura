@@ -14,14 +14,31 @@
 
 | 使用方 | 依赖 | 维护要点 |
 |---|---|---|
-| JWT | `com.fasterxml.jackson` Core 和 Databind 2.23.1 | 网关 JWT Bundle 要求 `[2.19,3)`。保留共享注解但移除这两个 JAR 时，Equinox 报告 7 个必需导入缺少提供者。 |
+| JWT | `com.fasterxml.jackson` Core 和 Databind 2.23.1 | 网关 JWT Bundle 要求 `[2.19,3)`。保留共享注解但移除这两个 JAR 时，Equinox 将无法解析 JWT 对 Core 和 Databind 的必需导入。 |
 | 新版 JSON 与 YAML | `tools.jackson` Core、Databind 和 YAML 3.3.1 | 两条线按 [Jackson 3 迁移指南](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md) 共享 `com.fasterxml.jackson.core:jackson-annotations:2.23`。 |
 | Container | 私有 Jackson 2.23.1 和注解 2.23 | docker-java 使用私有类加载器。嵌入文件名不带版本，非 clean 构建必须覆盖旧副本。 |
 | YOFC OPC UA | 私有 YAML 3.3.1，从 Core 导入 SnakeYAML Engine 3.0.1 | 新 DP 需要 Jackson 3.3 和注解 2.23。先升级 Core，再升级应用 DP，验证热更新与冷启动。回退时先恢复匹配的旧应用与配置。 |
 
-截至本次核对，网关内嵌 `java-jwt 4.6.0`。[Auth0 4.6.2](https://github.com/auth0/java-jwt/releases/tag/4.6.2) 的[官方 POM](https://repo.maven.apache.org/maven2/com/auth0/java-jwt/4.6.2/java-jwt-4.6.2.pom) 仍依赖 Jackson Databind 2.22.3，网关可使用兼容的 2.23.1。[维护者计划在 5.0 切换到 Jackson 3](https://github.com/auth0/java-jwt/issues/730#issuecomment-7765678746)。正式版发布后，再核对 JWT 源码和清单、第三方强制与可选导入、Container 私有类路径及其他部署包。移除公共 Jackson 2 前，需以最终制品重跑 JWT 测试和下述检查。
+网关内嵌 [Auth0 java-jwt 4.6.2](https://github.com/auth0/java-jwt/releases/tag/4.6.2)。[官方 POM](https://repo.maven.apache.org/maven2/com/auth0/java-jwt/4.6.2/java-jwt-4.6.2.pom) 依赖 Jackson 2.22.3，网关使用兼容的 2.23.1。Maven 从 BOM 解析版本，构建时始终刷新私有的 `lib/java-jwt.jar`。兼容 P2 包单独声明同一版本。官方 JAR 没有 OSGi 导出声明。JWT 使用 Bundle 内的私有副本，避免从其他 Bundle 引入不同版本。源码目录不再跟踪二进制副本。
 
-使用 [Linux 网关解析探针](../../kura/distrib/src/test/resources/gateway-bundle-probe/README.md) 检查实际安装包。探针会报告缺失的导入，核对类加载来源，执行 XML、JSON、YAML 的读写以及 JWT RS256 签发和验签。随后检查运行中网关的 Bundle 清单与已安装的业务包。
+Equinox 中 JWT Bundle 显式导入 `javax.crypto`、`javax.crypto.spec` 和 `com.fasterxml.jackson.databind.cfg`。前两者由 JDK 提供，移除旧 JAXB 时仍需保留。Kura 的签发与验证服务继续使用 RS256。制品探针还测试内嵌库的 HS256、HS384、HS512 签发、验签和错误密钥拒绝，不改变网关接受的令牌算法。
+
+[维护者计划在 5.0 切换到 Jackson 3](https://github.com/auth0/java-jwt/issues/730#issuecomment-7765678746)。正式版发布后，再核对 JWT 源码和清单、第三方强制与可选导入、Container 私有类路径及其他部署包。移除公共 Jackson 2 前，需以最终制品重跑 JWT 测试和下述检查。
+
+使用 [Linux 网关解析探针](../../kura/distrib/src/test/resources/gateway-bundle-probe/README.md) 检查实际安装包。探针会报告缺失的导入，核对类加载来源，执行 XML、JSON、YAML 的读写以及 JWT RS256 和三种 HMAC 算法的签发与验签。随后检查运行中网关的 Bundle 清单与已安装的业务包。
+
+### 旧 Eclipse PDE 源码工程
+
+普通 Maven、IDEA 开发运行集和网关包由 `generate-resources` 生成 `target/classes/lib/java-jwt.jar`。只有从旧 Eclipse PDE 直接导入源码，按 `build.properties` 从源码目录取 `lib/` 时，才需要以下准备。先按工作空间说明安装构建父 POM、BOM 和依赖。在 Core 仓库根目录执行，切换版本后重新生成并刷新工程。
+
+```sh
+module=kura/org.eclipse.kura.core.token.jwt
+mvn -Dmaven.repo.local="$HOME/.m2/repository" -f "$module/pom.xml" generate-resources &&
+  mkdir -p "$module/lib" &&
+  cp "$module/target/classes/lib/java-jwt.jar" "$module/lib/java-jwt.jar"
+```
+
+生成的本地副本由该模块的 `.gitignore` 排除。升级时核对 Maven BOM、兼容 P2 包和目标定义里的版本。使用 `EmbeddedJwtTest` 核实 Maven 依赖与打包输入一致。
 
 ---
 

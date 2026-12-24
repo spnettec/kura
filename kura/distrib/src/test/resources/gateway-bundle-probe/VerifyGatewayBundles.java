@@ -7,8 +7,10 @@ import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
 import java.io.Writer;
+import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -178,6 +180,9 @@ public final class VerifyGatewayBundles {
         if (jwt.loadClass(mapper) != databind.loadClass(mapper)) {
             throw new IllegalStateException("JWT did not bind to the gateway Jackson 2 implementation");
         }
+        if (jwt.loadClass("com.auth0.jwt.JWT").getClassLoader() != jwt.adapt(BundleWiring.class).getClassLoader()) {
+            throw new IllegalStateException("JWT loaded Auth0 from an external provider");
+        }
         verifyToken(jwt);
         Bundle yaml = required(bundles, "tools.jackson.dataformat.jackson-dataformat-yaml");
         roundTrip(yaml, "tools.jackson.dataformat.yaml.YAMLMapper");
@@ -187,8 +192,6 @@ public final class VerifyGatewayBundles {
     // Load through the private java-jwt JAR. A Maven test class path would mask missing OSGi imports.
     private static void verifyToken(Bundle jwt) throws Exception {
         Class<?> algorithm = jwt.loadClass("com.auth0.jwt.algorithms.Algorithm");
-        Class<?> api = jwt.loadClass("com.auth0.jwt.JWT");
-        Class<?> creator = jwt.loadClass("com.auth0.jwt.JWTCreator$Builder");
         var generator = java.security.KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         var keys = generator.generateKeyPair();
@@ -196,9 +199,43 @@ public final class VerifyGatewayBundles {
                 java.security.interfaces.RSAPrivateKey.class);
         Object signer = rsa.invoke(null, null, keys.getPrivate());
         Object checker = rsa.invoke(null, keys.getPublic(), null);
+        verifySubject(jwt, sign(jwt, signer), checker);
+        System.out.println("Embedded JWT RS256 sign and verify round trip OK");
+
+        // Exercise the library without enabling symmetric tokens in the gateway's RSA services.
+        var random = new SecureRandom();
+        for (int bits : new int[] { 256, 384, 512 }) {
+            var hmac = algorithm.getMethod("HMAC" + bits, byte[].class);
+            byte[] key = new byte[bits / 8];
+            byte[] otherKey = new byte[key.length];
+            random.nextBytes(key);
+            random.nextBytes(otherKey);
+            String token = sign(jwt, hmac.invoke(null, key));
+            verifySubject(jwt, token, hmac.invoke(null, key));
+            try {
+                verifySubject(jwt, token, hmac.invoke(null, otherKey));
+                throw new IllegalStateException("HS" + bits + " accepted an unrelated key");
+            } catch (InvocationTargetException e) {
+                if (!jwt.loadClass("com.auth0.jwt.exceptions.SignatureVerificationException").isInstance(e.getCause())) {
+                    throw e;
+                }
+            }
+            System.out.println("Embedded JWT HS" + bits + " sign, verify and reject unrelated key OK");
+        }
+    }
+
+    private static String sign(Bundle jwt, Object signer) throws Exception {
+        Class<?> algorithm = jwt.loadClass("com.auth0.jwt.algorithms.Algorithm");
+        Class<?> api = jwt.loadClass("com.auth0.jwt.JWT");
+        Class<?> creator = jwt.loadClass("com.auth0.jwt.JWTCreator$Builder");
         Object builder = api.getMethod("create").invoke(null);
         creator.getMethod("withSubject", String.class).invoke(builder, "gateway-probe");
-        Object token = creator.getMethod("sign", algorithm).invoke(builder, signer);
+        return (String) creator.getMethod("sign", algorithm).invoke(builder, signer);
+    }
+
+    private static void verifySubject(Bundle jwt, String token, Object checker) throws Exception {
+        Class<?> algorithm = jwt.loadClass("com.auth0.jwt.algorithms.Algorithm");
+        Class<?> api = jwt.loadClass("com.auth0.jwt.JWT");
         Object requirement = api.getMethod("require", algorithm).invoke(null, checker);
         Object verifier = jwt.loadClass("com.auth0.jwt.interfaces.Verification")
                 .getMethod("build").invoke(requirement);
@@ -208,7 +245,6 @@ public final class VerifyGatewayBundles {
         if (!"gateway-probe".equals(subject)) {
             throw new IllegalStateException("Unexpected JWT subject");
         }
-        System.out.println("Embedded JWT RS256 sign and verify round trip OK");
     }
 
     private static void roundTrip(Bundle bundle, String mapperName) throws Exception {
