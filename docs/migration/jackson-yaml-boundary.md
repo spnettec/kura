@@ -1,4 +1,32 @@
-# Jackson / YAML / JAXB 打包边界核对（2026-10-09）
+# 网关的 XML 和 JSON 依赖（2026-12-24）
+
+本节更新 Linux 发行包的依赖结论。下方保留 10 月转换 Maven 构建时的原包记录，用于追溯当时的差异。
+
+## JAXB 的解析条件
+
+网关提供 Jakarta XML Binding 4.0.2。API 和运行库分别由 `jakarta.xml.bind-api` 和 `com.sun.xml.bind.jaxb-osgi` 提供。Jersey 与运行库必须能看到同一个 `jakarta.xml.bind.JAXBContext` 类。
+
+旧版发行清单还带有 `tools.jackson.module.jackson-module-jaxb-annotations`。这个 Jackson 扩展要求 `javax.xml.bind`、`javax.xml.bind.annotation` 和 `javax.xml.bind.annotation.adapters`，三个包的版本范围均为 `[2.3,3)`。Jakarta 4 使用不同的包名。当前业务没有使用这个扩展，因此核心发行包、BOM 和兼容目标平台已移除它。增量构建也会清除原来的暂存文件。
+
+第三方部署包如果仍要求 `javax.xml.bind`，应在该包的兼容性检查中单独处理。需要让 Jackson 读取 Jakarta 注解时，先评估 [FasterXML 为两种命名空间提供的模块](https://github.com/FasterXML/jackson-modules-base)，核实实际使用方和模块注册方式。
+
+## Jackson 的使用方
+
+| 使用方 | 依赖 | 维护要点 |
+|---|---|---|
+| JWT | `com.fasterxml.jackson` Core 和 Databind 2.23.1 | 网关 JWT Bundle 要求 `[2.19,3)`。保留共享注解但移除这两个 JAR 时，Equinox 报告 7 个必需导入缺少提供者。 |
+| 新版 JSON 与 YAML | `tools.jackson` Core、Databind 和 YAML 3.3.1 | 两条线按 [Jackson 3 迁移指南](https://github.com/FasterXML/jackson/blob/main/jackson3/MIGRATING_TO_JACKSON_3.md) 共享 `com.fasterxml.jackson.core:jackson-annotations:2.23`。 |
+| Container | 私有 Jackson 2.23.1 和注解 2.23 | docker-java 使用私有类加载器。嵌入文件名不带版本，非 clean 构建必须覆盖旧副本。 |
+| YOFC OPC UA | 私有 YAML 3.3.1，从 Core 导入 SnakeYAML Engine 3.0.1 | 新 DP 需要 Jackson 3.3 和注解 2.23。先升级 Core，再升级应用 DP，验证热更新与冷启动。回退时先恢复匹配的旧应用与配置。 |
+
+截至本次核对，网关内嵌 `java-jwt 4.6.0`。[Auth0 4.6.2](https://github.com/auth0/java-jwt/releases/tag/4.6.2) 的[官方 POM](https://repo.maven.apache.org/maven2/com/auth0/java-jwt/4.6.2/java-jwt-4.6.2.pom) 仍依赖 Jackson Databind 2.22.3，网关可使用兼容的 2.23.1。[维护者计划在 5.0 切换到 Jackson 3](https://github.com/auth0/java-jwt/issues/730#issuecomment-7765678746)。正式版发布后，再核对 JWT 源码和清单、第三方强制与可选导入、Container 私有类路径及其他部署包。移除公共 Jackson 2 前，需以最终制品重跑 JWT 测试和下述检查。
+
+使用 [Linux 网关解析探针](../../kura/distrib/src/test/resources/gateway-bundle-probe/README.md) 检查实际安装包。探针会报告缺失的导入，核对类加载来源，执行 XML、JSON、YAML 的读写以及 JWT RS256 签发和验签。随后检查运行中网关的 Bundle 清单与已安装的业务包。
+
+---
+
+
+## Jackson / YAML / JAXB 打包边界核对（2026-10-09）
 
 迁移保持 Jackson 2/3 并存，不统一升级、替换或扩展业务包导出。
 

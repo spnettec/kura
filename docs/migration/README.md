@@ -145,7 +145,7 @@ mvn -Pjavadocs,osgi-it install
 - Linux 独立 CLI 在 JDK 21 下启动完整 277 个 bundle 清单，HTTP 200，核心服务注册，无未解析 bundle 或类加载错误；停止释放端口，再次启动成功。
 - macOS IDEA 从根 workspace 导入，启动前通过 Maven 3.10 构建完整 122 模块 reactor；项目使用 JDK 21。新产物下激活断点及真实 ConfigurationService 调用栈可见，用户已登录管理控制台。修改仿真器日志后再次 Debug，运行目录中的 bundle SHA 和 class 内容确实更新；该临时改动随后恢复。
 
-发行包中两个独立的 Jackson YAML / JAXB 模块在原包中已有未解析依赖；新旧 JAR 字节相同，原包也在真实 Equinox resolver 中复现。没有为此改变共享依赖边界。OPC UA bundle 内的 YAMLFactory 和 SnakeYAML Engine 均通过自身真实 bundle classloader 加载，详见 [Jackson/YAML 原包对照](jackson-yaml-boundary.md)。桌面仿真清单不含这两个多余的独立模块，全部条目可以解析。
+2026-10-09 迁移基线的两个独立 Jackson 扩展当时存在未解析的导入。2026-12-24 已验证 YAML 3.3.1 可解析，移除了要求旧版 javax.xml.bind 的 Jackson 适配器，并保留 Jakarta XML Binding 4.0.2。当前约束及历史记录见 [网关的 XML 和 JSON 依赖](jackson-yaml-boundary.md)。
 
 2026-10-10 已在隔离 Linux VM 补齐 GUI/IDEA，直接打开宿主仓库，完成应用及 JUnit Run/Debug、真实 SCR 断点/单步、停止释放端口和重启数据保留。见 [完整应用记录](../testing/linux-idea-application-acceptance.md)及 [JUnit 记录](../testing/idea-junit-acceptance.md)。真实硬件功能仍按原独立流程验收。P7 插件模板已完成普通 Maven/JUnit 5 切换，见 [模板验收](addon-archetype-migration.md)；[CI 定义](ci-migration.md)也已切换并通过本地检查，未执行远端 Jenkins；[配置消费者审计](legacy-config-consumer-audit.md)已清理空 Artemis 测试聚合模块；仍被 Eclipse/P2 或 bundle 资源打包消费的配置保留。
 
