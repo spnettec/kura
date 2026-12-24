@@ -1442,8 +1442,8 @@
                                 <artifactItem>
                                     <groupId>commons-codec</groupId>
                                     <artifactId>commons-codec</artifactId>
-                                    <version>1.21.0</version>
-                                    <destFileName>commons-codec-commons-codec-1.21.0.jar</destFileName>
+                                    <version>1.23.0</version>
+                                    <destFileName>commons-codec-commons-codec-1.23.0.jar</destFileName>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>commons-collections</groupId>

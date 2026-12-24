@@ -471,7 +471,7 @@
     {
       "startLevel": 5,
       "start": true,
-      "coordinates": "commons-codec:commons-codec:1.21.0",
+      "coordinates": "commons-codec:commons-codec:1.23.0",
       "symbolicName": "org.apache.commons.commons-codec"
     },
     {
