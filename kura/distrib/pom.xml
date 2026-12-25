@@ -2529,6 +2529,8 @@
                         </goals>
                         <configuration>
                             <outputDirectory>${project.basedir}/target/plugins</outputDirectory>
+                            <overWriteSnapshots>true</overWriteSnapshots>
+                            <overWriteReleases>true</overWriteReleases>
                             <excludeTypes>pom</excludeTypes>
                             <excludeClassifiers>sources,linux-x86_64,linux-aarch_64,osx-x86_64,osx-aarch_64</excludeClassifiers>
                         </configuration>
@@ -2797,6 +2799,8 @@
                         <configuration>
                             <skip>${dist.linux.bundles.skip}</skip>
                             <outputDirectory>${project.build.directory}/${dist.assembly.name}/plugins/4s</outputDirectory>
+                            <overWriteSnapshots>true</overWriteSnapshots>
+                            <overWriteReleases>true</overWriteReleases>
                             <includeArtifactIds>
                                     commons-lang3,
                                     .provider,

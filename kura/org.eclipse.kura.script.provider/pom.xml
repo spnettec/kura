@@ -435,6 +435,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>js-language.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.js</groupId>
@@ -442,6 +443,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>js-scriptengine.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -449,6 +451,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-runtime.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -456,6 +459,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-compiler.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -463,6 +467,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-enterprise.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.polyglot</groupId>
@@ -470,6 +475,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>polyglot.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.sdk</groupId>
@@ -477,6 +483,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>launcher-common.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.shadowed</groupId>
@@ -484,6 +491,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>jline.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.sdk</groupId>
@@ -491,6 +499,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>collections.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.sdk</groupId>
@@ -498,6 +507,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>nativeimage.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.sdk</groupId>
@@ -505,6 +515,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>word.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -512,6 +523,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-api.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.shadowed</groupId>
@@ -519,6 +531,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>icu4j.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.apache.groovy</groupId>
@@ -526,6 +539,7 @@
                                     <version>5.0.5</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>groovy-jsr223.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.regex</groupId>
@@ -533,6 +547,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>regex.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.python</groupId>
@@ -540,6 +555,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>python-language.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.tools</groupId>
@@ -547,6 +563,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>profiler-tool.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.shadowed</groupId>
@@ -554,6 +571,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>json.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -561,6 +579,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-nfi.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.truffle</groupId>
@@ -568,6 +587,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>truffle-nfi-libffi.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.llvm</groupId>
@@ -575,6 +595,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>llvm-api.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.shadowed</groupId>
@@ -582,6 +603,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>xz.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.bouncycastle</groupId>
@@ -589,6 +611,7 @@
                                     <version>1.78.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>bcprov-jdk18on.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.bouncycastle</groupId>
@@ -596,6 +619,7 @@
                                     <version>1.78.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>bcpkix-jdk18on.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.bouncycastle</groupId>
@@ -603,6 +627,7 @@
                                     <version>1.78.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>bcutil-jdk18on.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.python</groupId>
@@ -610,6 +635,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>python-resources.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                                 <artifactItem>
                                     <groupId>org.graalvm.wasm</groupId>
@@ -617,6 +643,7 @@
                                     <version>24.2.1</version>
                                     <outputDirectory>${project.build.outputDirectory}</outputDirectory>
                                     <destFileName>wasm-language.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

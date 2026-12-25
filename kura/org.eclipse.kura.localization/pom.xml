@@ -78,6 +78,7 @@
                                     <version>1.2</version>
                                     <outputDirectory>${project.build.outputDirectory}/lib</outputDirectory>
                                     <destFileName>c10n-core-1.2.jar</destFileName>
+                                    <overWrite>true</overWrite>
                                 </artifactItem>
                             </artifactItems>
                         </configuration>

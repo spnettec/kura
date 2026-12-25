@@ -164,6 +164,8 @@ Sibling 安装顺序通过 `/opt/eclipse/kura/framework/sibling-install-order` �
 8. **CloudConnection bundles 已与上游分叉**（i18n 层面），上游 `CloudConnection*` 提交要手动合并，不要批量 cherry-pick
 9. **Localization bundle 与上游分叉**，禁止 cherry-pick 上游 `664f0878e5` (#5891)
 
+私有 JAR 的版本和复制路径由 Maven 管理。修改后运行 `python3 -B tools/testing/verify-private-jars.py`。参见[增量打包和旧 PDE 复核步骤](docs/private-bundle-jars.md)。
+
 ## Snapshot 行为
 
 默认每次保存完整 XML。明文环境可用 `kura.snapshots.full.interval`（2 到 1000）开启累积增量，加密环境继续使用完整加密快照。备份时保留整个快照目录。回退到只支持 XML 的版本前，按[增量快照指南](docs/incremental-snapshots.md)生成并核验最新完整 XML，避免丢失最后一次全量保存后的编辑。
